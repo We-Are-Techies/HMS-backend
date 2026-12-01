@@ -63,7 +63,7 @@ export class CreatePatientRegistrationDto {
 }
 
 export class CreateConsultationDto extends CreatePatientRegistrationDto {
-  @ApiProperty({ example: '1000000000000000' })
+  @ApiProperty({ example: 'VARM000001' })
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
   @Length(1, 64)

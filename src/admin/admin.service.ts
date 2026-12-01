@@ -308,7 +308,7 @@ export class AdminService implements OnApplicationBootstrap {
       records = records.filter(
         (r) =>
           [r.patientIdentity?.title, r.patientIdentity?.name].filter(Boolean).join(' ').toLowerCase().includes(term) ||
-          String(r.patientId ?? r._id.toHexString()).includes(term) ||
+          String(r.patientId ?? r._id.toHexString()).toLowerCase().includes(term) ||
           (r.patientIdentity?.phone ?? '').toLowerCase().includes(term) ||
           r._id?.toString()?.toLowerCase().includes(term),
       );

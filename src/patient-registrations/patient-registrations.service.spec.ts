@@ -12,13 +12,13 @@ import type { RegistrationEventsService } from '../admin/registration-events.ser
 
 describe('PatientRegistrationsService & UsersService', () => {
   const phone = '9876543210';
-  const numericId = 1_000_000_000_000_000;
+  const firstPatientId = 'VARM000001';
 
   function setupMocks(initialUsers: User[] = [], initialRegistrations: PatientRegistration[] = []) {
     const users = [...initialUsers];
     const registrations = [...initialRegistrations];
     const userRecords: UserRecord[] = [];
-    let counterValue = numericId - 1;
+    let counterValue = 0;
 
     const findOneAndUpdate = vi.fn(async () => {
       counterValue += 1;
@@ -96,10 +96,10 @@ describe('PatientRegistrationsService & UsersService', () => {
     return { users, registrations, userRecords, usersService, service, findOneAndUpdate, emitRegistration };
   }
 
-  it('creates a new User and links PatientRegistration via userId ObjectId and patientId', async () => {
+  it('creates sequential VARM000001, VARM000002 User IDs and links PatientRegistration via userId ObjectId', async () => {
     const { users, registrations, service, emitRegistration } = setupMocks();
 
-    const saved = await service.create({
+    const savedFirst = await service.create({
       clinicName: 'Varma Nursing Home',
       language: 'en',
       patientIdentity: {
@@ -112,13 +112,26 @@ describe('PatientRegistrationsService & UsersService', () => {
       bloodPressureVitals: { systolic: 120, diastolic: 80 },
     });
 
-    expect(users).toHaveLength(1);
+    const savedSecond = await service.create({
+      clinicName: 'Varma Nursing Home',
+      language: 'en',
+      patientIdentity: {
+        name: 'Priya S',
+        age: 28,
+        gender: 'Female',
+        phone: '9876543211',
+      },
+    });
+
+    expect(users).toHaveLength(2);
     expect(users[0].phone).toBe(phone);
-    expect(users[0].patientId).toBe(numericId);
-    expect(registrations).toHaveLength(1);
-    expect(saved.userId?.equals(users[0]._id)).toBe(true);
-    expect(saved.patientId).toBe(numericId);
-    expect(emitRegistration).toHaveBeenCalledWith(saved, false);
+    expect(users[0].patientId).toBe('VARM000001');
+    expect(users[1].patientId).toBe('VARM000002');
+    expect(registrations).toHaveLength(2);
+    expect(savedFirst.userId?.equals(users[0]._id)).toBe(true);
+    expect(savedFirst.patientId).toBe('VARM000001');
+    expect(savedSecond.patientId).toBe('VARM000002');
+    expect(emitRegistration).toHaveBeenCalledWith(savedFirst, false);
   });
 
   it('prevents duplicate User creation when the mobile number already exists unless explicitly linked', async () => {
@@ -129,7 +142,7 @@ describe('PatientRegistrationsService & UsersService', () => {
         name: 'Anita Sharma',
         age: 35,
         phone,
-        patientId: numericId,
+        patientId: firstPatientId,
         createdAt: new Date(),
         updatedAt: new Date(),
       },
@@ -158,7 +171,7 @@ describe('PatientRegistrationsService & UsersService', () => {
         name: 'Anita Sharma',
         age: 35,
         phone,
-        patientId: numericId,
+        patientId: firstPatientId,
         createdAt: new Date(),
         updatedAt: new Date(),
       },
@@ -176,14 +189,14 @@ describe('PatientRegistrationsService & UsersService', () => {
         bodyMeasurements: { height: 162, weight: 58 },
         bloodPressureVitals: { systolic: 118, diastolic: 78 },
       },
-      String(numericId),
+      firstPatientId,
     );
 
     expect(users).toHaveLength(1);
     expect(users[0].age).toBe(36);
     expect(registrations).toHaveLength(1);
     expect(followUp.userId?.equals(existingUserId)).toBe(true);
-    expect(followUp.patientId).toBe(numericId);
+    expect(followUp.patientId).toBe(firstPatientId);
     expect(findOneAndUpdate).not.toHaveBeenCalled();
   });
 
@@ -197,7 +210,7 @@ describe('PatientRegistrationsService & UsersService', () => {
           name: 'Karthik M',
           age: 29,
           phone,
-          patientId: numericId,
+          patientId: firstPatientId,
           createdAt: new Date(),
           updatedAt: new Date(),
         },
@@ -206,7 +219,7 @@ describe('PatientRegistrationsService & UsersService', () => {
         {
           _id: regId,
           userId: existingUserId,
-          patientId: numericId,
+          patientId: firstPatientId,
           clinicName: 'Varma Nursing Home',
           patientIdentity: {
             name: 'Karthik M',
@@ -227,10 +240,10 @@ describe('PatientRegistrationsService & UsersService', () => {
     const byPhone = await service.lookup('+91 98765 43210');
     expect(byPhone).toHaveLength(1);
     expect(byPhone[0].userId).toBe(existingUserId.toHexString());
-    expect(byPhone[0].patientId).toBe(numericId);
+    expect(byPhone[0].patientId).toBe(firstPatientId);
     expect(byPhone[0].bodyMeasurements).toEqual({ height: 175, weight: 70 });
 
-    const byId = await service.lookup(String(numericId));
+    const byId = await service.lookup('varm000001');
     expect(byId).toHaveLength(1);
     expect(byId[0].patientIdentity.name).toBe('Karthik M');
   });
@@ -245,7 +258,7 @@ describe('PatientRegistrationsService & UsersService', () => {
           name: 'Deepa K',
           age: 30,
           phone,
-          patientId: numericId,
+          patientId: firstPatientId,
           createdAt: new Date(),
           updatedAt: new Date(),
         },
@@ -254,7 +267,7 @@ describe('PatientRegistrationsService & UsersService', () => {
         {
           _id: firstRegId,
           userId: existingUserId,
-          patientId: numericId,
+          patientId: firstPatientId,
           clinicName: 'Varma Nursing Home',
           patientIdentity: {
             name: 'Deepa K',
@@ -287,7 +300,7 @@ describe('PatientRegistrationsService & UsersService', () => {
         bodyMeasurements: { height: 160, weight: 58 },
         bloodPressureVitals: { systolic: 115, diastolic: 75 },
       },
-      String(numericId),
+      firstPatientId,
     );
 
     // Update 2: name and systolic changed
@@ -305,7 +318,7 @@ describe('PatientRegistrationsService & UsersService', () => {
         bodyMeasurements: { height: 160, weight: 58 },
         bloodPressureVitals: { systolic: 122, diastolic: 75 },
       },
-      String(numericId),
+      firstPatientId,
     );
 
     // No-op visit: identical values -> should NOT add an empty-change user_record
@@ -323,7 +336,7 @@ describe('PatientRegistrationsService & UsersService', () => {
         bodyMeasurements: { height: 160, weight: 58 },
         bloodPressureVitals: { systolic: 122, diastolic: 75 },
       },
-      String(numericId),
+      firstPatientId,
     );
 
     expect(userRecords).toHaveLength(2);

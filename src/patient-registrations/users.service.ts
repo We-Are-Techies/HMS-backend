@@ -94,17 +94,17 @@ export class UsersService implements OnModuleInit {
     }
   }
 
-  async allocatePatientId(): Promise<number> {
+  async allocatePatientId(): Promise<string> {
     const counter = await this.patientIdCounter.findOneAndUpdate(
-      { _id: 'patient' },
-      [{ $set: { lastIssued: { $add: [{ $ifNull: ['$lastIssued', 999_999_999_999_999] }, 1] } } }],
+      { _id: 'varm_patient' },
+      [{ $set: { lastIssued: { $add: [{ $ifNull: ['$lastIssued', 0] }, 1] } } }],
       { upsert: true, returnDocument: 'after' },
     );
-    const lastIssued: unknown = counter?.lastIssued;
-    if (typeof lastIssued !== 'number' || !Number.isSafeInteger(lastIssued)) {
+    const seq: unknown = counter?.lastIssued;
+    if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 1) {
       throw new ServiceUnavailableException('Could not allocate a patient ID');
     }
-    return lastIssued;
+    return `VARM${String(seq).padStart(6, '0')}`;
   }
 
   validatePhone(phone: string): string {
@@ -206,13 +206,20 @@ export class UsersService implements OnModuleInit {
       if (byNumeric) return byNumeric;
     }
 
+    const upperId = trimmed.toUpperCase();
     const byString = await this.userRepo.findOne({
-      where: { patientId: trimmed } as any,
+      where:
+        upperId !== trimmed
+          ? ({ $or: [{ patientId: trimmed }, { patientId: upperId }] } as any)
+          : ({ patientId: trimmed } as any),
     });
     if (byString) return byString;
 
     // Fallback check on legacy registrations
     const legacyConditions: Record<string, unknown>[] = [{ patientId: trimmed }];
+    if (upperId !== trimmed) {
+      legacyConditions.push({ patientId: upperId });
+    }
     if (ObjectId.isValid(trimmed)) {
       legacyConditions.push({ _id: new ObjectId(trimmed) });
     }
