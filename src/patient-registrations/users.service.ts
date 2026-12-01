@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -12,8 +13,13 @@ import { ObjectId } from 'mongodb';
 import { MongoRepository } from 'typeorm';
 import { normalizePhone, phoneFormat } from './dto/patient-identity.dto.js';
 import { PatientIdCounter } from './entities/patient-id-counter.entity.js';
-import { PatientRegistration } from './entities/patient-registration.entity.js';
+import {
+  PatientRegistration,
+  type Gender,
+  type PatientTitle,
+} from './entities/patient-registration.entity.js';
 import { User } from './entities/user.entity.js';
+import { UserRecord } from './entities/user-record.entity.js';
 
 export interface UserSummary {
   _id: string;
@@ -40,6 +46,8 @@ export class UsersService implements OnModuleInit {
     private readonly patientIdCounter: MongoRepository<PatientIdCounter>,
     @InjectRepository(PatientRegistration)
     private readonly registrationRepo: MongoRepository<PatientRegistration>,
+    @InjectRepository(UserRecord)
+    private readonly userRecordRepo: MongoRepository<UserRecord>,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -306,7 +314,10 @@ export class UsersService implements OnModuleInit {
     return user;
   }
 
-  async syncUserBasics(user: User, updates: { name?: string; age?: number }): Promise<User> {
+  async syncUserBasics(
+    user: User,
+    updates: { name?: string; age?: number; phone?: string },
+  ): Promise<User> {
     let dirty = false;
     if (updates.name && updates.name.trim() && updates.name.trim() !== user.name) {
       user.name = updates.name.trim();
@@ -316,7 +327,114 @@ export class UsersService implements OnModuleInit {
       user.age = updates.age;
       dirty = true;
     }
+    if (updates.phone && updates.phone.trim() && updates.phone.trim() !== user.phone) {
+      user.phone = updates.phone.trim();
+      dirty = true;
+    }
     if (!dirty) return user;
     return this.userRepo.save(user);
+  }
+
+  async archiveUserChangeIfModified(params: {
+    user: User;
+    previousRegistration: PatientRegistration | null;
+    incoming: {
+      name?: string;
+      age?: number;
+      phone?: string;
+      title?: PatientTitle;
+      ageMonths?: number;
+      gender?: Gender;
+      clinicName?: string;
+      height?: number;
+      weight?: number;
+      systolic?: number;
+      diastolic?: number;
+    };
+  }): Promise<UserRecord | null> {
+    const { user, previousRegistration, incoming } = params;
+    const prevIdentity = previousRegistration?.patientIdentity;
+    const prevMeasurements = previousRegistration?.bodyMeasurements;
+    const prevBp = previousRegistration?.bloodPressureVitals;
+
+    const changedFields: string[] = [];
+    const checkDiff = (field: string, prevVal: unknown, nextVal: unknown) => {
+      if (nextVal === undefined) return;
+      const normalizedPrev = prevVal ?? undefined;
+      const normalizedNext = nextVal ?? undefined;
+      if (normalizedPrev !== normalizedNext) {
+        changedFields.push(field);
+      }
+    };
+
+    checkDiff('name', prevIdentity?.name ?? user.name, incoming.name?.trim());
+    checkDiff('age', prevIdentity?.age ?? user.age, incoming.age);
+    checkDiff('phone', prevIdentity?.phone ?? user.phone, incoming.phone?.trim());
+    checkDiff('title', prevIdentity?.title, incoming.title);
+    checkDiff('ageMonths', prevIdentity?.ageMonths, incoming.ageMonths);
+    checkDiff('gender', prevIdentity?.gender, incoming.gender);
+    checkDiff('clinicName', previousRegistration?.clinicName, incoming.clinicName?.trim());
+    checkDiff('height', prevMeasurements?.height, incoming.height);
+    checkDiff('weight', prevMeasurements?.weight, incoming.weight);
+    checkDiff('systolic', prevBp?.systolic, incoming.systolic);
+    checkDiff('diastolic', prevBp?.diastolic, incoming.diastolic);
+
+    if (changedFields.length === 0) {
+      return null;
+    }
+
+    const record = this.userRecordRepo.create({
+      _id: new ObjectId(),
+      recordId: randomUUID(),
+      userId: user._id,
+      patientId: user.patientId,
+      previousRegistrationId: previousRegistration?._id,
+      changedFields,
+      oldData: {
+        name: user.name,
+        age: user.age,
+        phone: user.phone,
+        patientId: user.patientId,
+        clinicName: previousRegistration?.clinicName,
+        patientIdentity: prevIdentity
+          ? {
+              name: prevIdentity.name,
+              title: prevIdentity.title,
+              age: prevIdentity.age,
+              ageMonths: prevIdentity.ageMonths,
+              gender: prevIdentity.gender,
+              phone: prevIdentity.phone,
+            }
+          : undefined,
+        bodyMeasurements: prevMeasurements
+          ? {
+              height: prevMeasurements.height,
+              weight: prevMeasurements.weight,
+            }
+          : undefined,
+        bloodPressureVitals: prevBp
+          ? {
+              systolic: prevBp.systolic,
+              diastolic: prevBp.diastolic,
+            }
+          : undefined,
+      },
+    });
+
+    const savedRecord = await this.userRecordRepo.save(record);
+    this.logger.log(
+      `Archived old data for user ${user._id.toHexString()} into user_record (recordId: ${savedRecord.recordId}, changed: ${changedFields.join(', ')})`,
+    );
+    return savedRecord;
+  }
+
+  async getUserRecords(identifier: string): Promise<UserRecord[]> {
+    const user = await this.findOrFailByIdentifier(identifier);
+    return this.userRecordRepo.find({
+      where: {
+        $or: [{ userId: user._id }, { patientId: user.patientId }],
+      } as any,
+      order: { createdAt: 'DESC', _id: 'DESC' },
+    });
   }
 }

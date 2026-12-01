@@ -5,6 +5,7 @@ import { vi } from 'vitest';
 import type { PatientRegistration } from './entities/patient-registration.entity.js';
 import type { PatientIdCounter } from './entities/patient-id-counter.entity.js';
 import type { User } from './entities/user.entity.js';
+import type { UserRecord } from './entities/user-record.entity.js';
 import { UsersService } from './users.service.js';
 import { PatientRegistrationsService } from './patient-registrations.service.js';
 import type { RegistrationEventsService } from '../admin/registration-events.service.js';
@@ -16,6 +17,7 @@ describe('PatientRegistrationsService & UsersService', () => {
   function setupMocks(initialUsers: User[] = [], initialRegistrations: PatientRegistration[] = []) {
     const users = [...initialUsers];
     const registrations = [...initialRegistrations];
+    const userRecords: UserRecord[] = [];
     let counterValue = numericId - 1;
 
     const findOneAndUpdate = vi.fn(async () => {
@@ -74,13 +76,24 @@ describe('PatientRegistrationsService & UsersService', () => {
       }),
     } as unknown as MongoRepository<PatientRegistration>;
 
+    const userRecordRepo = {
+      find: vi.fn(async ({ where }: { where: Record<string, any> }) => {
+        return userRecords.filter((rec) => matchesWhere(rec, where)).reverse();
+      }),
+      create: vi.fn((data: Partial<UserRecord>) => ({ ...data }) as UserRecord),
+      save: vi.fn(async (rec: UserRecord) => {
+        userRecords.push(rec);
+        return rec;
+      }),
+    } as unknown as MongoRepository<UserRecord>;
+
     const emitRegistration = vi.fn();
     const eventsService = { emitRegistration } as unknown as RegistrationEventsService;
 
-    const usersService = new UsersService(userRepo, counterRepo, registrationRepo);
+    const usersService = new UsersService(userRepo, counterRepo, registrationRepo, userRecordRepo);
     const service = new PatientRegistrationsService(registrationRepo, usersService, eventsService);
 
-    return { users, registrations, usersService, service, findOneAndUpdate, emitRegistration };
+    return { users, registrations, userRecords, usersService, service, findOneAndUpdate, emitRegistration };
   }
 
   it('creates a new User and links PatientRegistration via userId ObjectId and patientId', async () => {
@@ -220,5 +233,116 @@ describe('PatientRegistrationsService & UsersService', () => {
     const byId = await service.lookup(String(numericId));
     expect(byId).toHaveLength(1);
     expect(byId[0].patientIdentity.name).toBe('Karthik M');
+  });
+
+  it('archives old user data into user_record with unique recordId across multiple updates for the same userId', async () => {
+    const existingUserId = new ObjectId();
+    const firstRegId = new ObjectId();
+    const { userRecords, usersService, service } = setupMocks(
+      [
+        {
+          _id: existingUserId,
+          name: 'Deepa K',
+          age: 30,
+          phone,
+          patientId: numericId,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+      ],
+      [
+        {
+          _id: firstRegId,
+          userId: existingUserId,
+          patientId: numericId,
+          clinicName: 'Varma Nursing Home',
+          patientIdentity: {
+            name: 'Deepa K',
+            title: 'Ms',
+            age: 30,
+            gender: 'Female',
+            phone,
+          },
+          bodyMeasurements: { height: 160, weight: 55 },
+          bloodPressureVitals: { systolic: 115, diastolic: 75 },
+          registrationTimestamp: { date: '2026-12-01', time: '09:00:00' },
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+      ],
+    );
+
+    // Update 1: age and weight changed
+    await service.create(
+      {
+        userId: existingUserId.toHexString(),
+        clinicName: 'Varma Nursing Home',
+        patientIdentity: {
+          name: 'Deepa K',
+          title: 'Ms',
+          age: 31,
+          gender: 'Female',
+          phone,
+        },
+        bodyMeasurements: { height: 160, weight: 58 },
+        bloodPressureVitals: { systolic: 115, diastolic: 75 },
+      },
+      String(numericId),
+    );
+
+    // Update 2: name and systolic changed
+    await service.create(
+      {
+        userId: existingUserId.toHexString(),
+        clinicName: 'Varma Nursing Home',
+        patientIdentity: {
+          name: 'Deepa Krishnan',
+          title: 'Mrs',
+          age: 31,
+          gender: 'Female',
+          phone,
+        },
+        bodyMeasurements: { height: 160, weight: 58 },
+        bloodPressureVitals: { systolic: 122, diastolic: 75 },
+      },
+      String(numericId),
+    );
+
+    // No-op visit: identical values -> should NOT add an empty-change user_record
+    await service.create(
+      {
+        userId: existingUserId.toHexString(),
+        clinicName: 'Varma Nursing Home',
+        patientIdentity: {
+          name: 'Deepa Krishnan',
+          title: 'Mrs',
+          age: 31,
+          gender: 'Female',
+          phone,
+        },
+        bodyMeasurements: { height: 160, weight: 58 },
+        bloodPressureVitals: { systolic: 122, diastolic: 75 },
+      },
+      String(numericId),
+    );
+
+    expect(userRecords).toHaveLength(2);
+    expect(userRecords[0].userId.equals(existingUserId)).toBe(true);
+    expect(userRecords[1].userId.equals(existingUserId)).toBe(true);
+    expect(userRecords[0].recordId).not.toBe(userRecords[1].recordId);
+
+    // First archived record holds original old data
+    expect(userRecords[0].changedFields).toEqual(['age', 'weight']);
+    expect(userRecords[0].oldData.age).toBe(30);
+    expect(userRecords[0].oldData.bodyMeasurements?.weight).toBe(55);
+
+    // Second archived record holds state before second change
+    expect(userRecords[1].changedFields).toEqual(['name', 'title', 'systolic']);
+    expect(userRecords[1].oldData.name).toBe('Deepa K');
+    expect(userRecords[1].oldData.age).toBe(31);
+    expect(userRecords[1].oldData.bloodPressureVitals?.systolic).toBe(115);
+
+    const fetched = await usersService.getUserRecords(existingUserId.toHexString());
+    expect(fetched).toHaveLength(2);
   });
 });

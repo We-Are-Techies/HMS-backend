@@ -83,17 +83,59 @@ export class PatientRegistrationsService {
         }
       }
 
+      const previousRegistration =
+        await this.usersService.getLatestRegistrationForUser(user);
+      await this.usersService.archiveUserChangeIfModified({
+        user,
+        previousRegistration,
+        incoming: {
+          name: createDto.patientIdentity.name,
+          age: createDto.patientIdentity.age,
+          phone: normalizedPhone,
+          title: createDto.patientIdentity.title,
+          ageMonths: createDto.patientIdentity.ageMonths,
+          gender: createDto.patientIdentity.gender,
+          clinicName: createDto.clinicName ?? 'Varma Nursing Home',
+          height: createDto.bodyMeasurements?.height,
+          weight: createDto.bodyMeasurements?.weight,
+          systolic: createDto.bloodPressureVitals?.systolic,
+          diastolic: createDto.bloodPressureVitals?.diastolic,
+        },
+      });
+
       user = await this.usersService.syncUserBasics(user, {
         name: createDto.patientIdentity.name,
         age: createDto.patientIdentity.age,
+        phone: normalizedPhone,
       });
     } else {
       const existingByPhone = await this.usersService.findByPhone(normalizedPhone);
       if (existingByPhone) {
         if (createDto.useExistingUser) {
+          const previousRegistration =
+            await this.usersService.getLatestRegistrationForUser(existingByPhone);
+          await this.usersService.archiveUserChangeIfModified({
+            user: existingByPhone,
+            previousRegistration,
+            incoming: {
+              name: createDto.patientIdentity.name,
+              age: createDto.patientIdentity.age,
+              phone: normalizedPhone,
+              title: createDto.patientIdentity.title,
+              ageMonths: createDto.patientIdentity.ageMonths,
+              gender: createDto.patientIdentity.gender,
+              clinicName: createDto.clinicName ?? 'Varma Nursing Home',
+              height: createDto.bodyMeasurements?.height,
+              weight: createDto.bodyMeasurements?.weight,
+              systolic: createDto.bloodPressureVitals?.systolic,
+              diastolic: createDto.bloodPressureVitals?.diastolic,
+            },
+          });
+
           user = await this.usersService.syncUserBasics(existingByPhone, {
             name: createDto.patientIdentity.name,
             age: createDto.patientIdentity.age,
+            phone: normalizedPhone,
           });
         } else {
           const latestRegistration =
@@ -229,12 +271,50 @@ export class PatientRegistrationsService {
     updateDto: UpdatePatientRegistrationDto,
   ): Promise<PatientRegistration> {
     const registration = await this.findOne(id);
+    const userRef = registration.userId?.toHexString() ?? (registration.patientId != null ? String(registration.patientId) : undefined);
+    const existingUser = userRef ? await this.usersService.findByIdOrPatientId(userRef) : null;
+
+    let normalizedPhone: string | undefined;
+    if (updateDto.patientIdentity?.phone !== undefined) {
+      normalizedPhone = this.usersService.validatePhone(updateDto.patientIdentity.phone);
+      if (existingUser && normalizedPhone !== existingUser.phone) {
+        const phoneOwner = await this.usersService.findByPhone(normalizedPhone);
+        if (phoneOwner && !phoneOwner._id.equals(existingUser._id)) {
+          throw new ConflictException(
+            'This mobile number is already registered to another patient.',
+          );
+        }
+      }
+      updateDto.patientIdentity.phone = normalizedPhone;
+    }
+
+    if (existingUser) {
+      await this.usersService.archiveUserChangeIfModified({
+        user: existingUser,
+        previousRegistration: registration,
+        incoming: {
+          name: updateDto.patientIdentity?.name,
+          age: updateDto.patientIdentity?.age,
+          phone: normalizedPhone,
+          title: updateDto.patientIdentity?.title,
+          ageMonths: updateDto.patientIdentity?.ageMonths,
+          gender: updateDto.patientIdentity?.gender,
+          clinicName: updateDto.clinicName,
+          height: updateDto.bodyMeasurements?.height,
+          weight: updateDto.bodyMeasurements?.weight,
+          systolic: updateDto.bloodPressureVitals?.systolic,
+          diastolic: updateDto.bloodPressureVitals?.diastolic,
+        },
+      });
+
+      await this.usersService.syncUserBasics(existingUser, {
+        name: updateDto.patientIdentity?.name,
+        age: updateDto.patientIdentity?.age,
+        phone: normalizedPhone,
+      });
+    }
 
     if (updateDto.patientIdentity) {
-      const phone = updateDto.patientIdentity.phone;
-      if (phone !== undefined) {
-        updateDto.patientIdentity.phone = this.usersService.validatePhone(phone);
-      }
       Object.assign(registration.patientIdentity, updateDto.patientIdentity);
     }
 

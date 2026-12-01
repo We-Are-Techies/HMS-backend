@@ -21,6 +21,7 @@ import {
   ApiBody,
 } from '@nestjs/swagger';
 import { PatientRegistrationsService } from './patient-registrations.service.js';
+import { UsersService } from './users.service.js';
 import { CreateConsultationDto, CreatePatientRegistrationDto, LookupPatientDto } from './dto/create-patient-registration.dto.js';
 import { UpdatePatientRegistrationDto } from './dto/update-patient-registration.dto.js';
 import { QueryPatientRegistrationDto } from './dto/query-patient-registration.dto.js';
@@ -30,6 +31,7 @@ import { QueryPatientRegistrationDto } from './dto/query-patient-registration.dt
 export class PatientRegistrationsController {
   constructor(
     private readonly patientRegistrationsService: PatientRegistrationsService,
+    private readonly usersService: UsersService,
   ) {}
 
   @Post()
@@ -123,6 +125,18 @@ export class PatientRegistrationsController {
   })
   findAll(@Query() query: QueryPatientRegistrationDto) {
     return this.patientRegistrationsService.findAll(query);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get('user-records/:identifier')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Get historical user_record snapshots for an existing user',
+    description:
+      'Returns all old-data snapshots archived in user_record whenever an existing user updated their data, keyed by userId and unique recordId.',
+  })
+  getUserRecords(@Param('identifier') identifier: string) {
+    return this.usersService.getUserRecords(identifier);
   }
 
   @UseGuards(JwtAuthGuard)
