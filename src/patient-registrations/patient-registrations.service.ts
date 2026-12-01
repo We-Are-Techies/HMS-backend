@@ -2,22 +2,39 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ConflictException,
   Logger,
-  ServiceUnavailableException,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { MongoRepository } from 'typeorm';
-import { normalizePhone, phoneFormat } from './dto/patient-identity.dto.js';
 import { ObjectId } from 'mongodb';
-import { PatientRegistration } from './entities/patient-registration.entity.js';
-import { PatientIdCounter } from './entities/patient-id-counter.entity.js';
+import {
+  PatientRegistration,
+  type Gender,
+  type PatientTitle,
+} from './entities/patient-registration.entity.js';
+import { User } from './entities/user.entity.js';
 import { CreatePatientRegistrationDto } from './dto/create-patient-registration.dto.js';
 import { UpdatePatientRegistrationDto } from './dto/update-patient-registration.dto.js';
 import { QueryPatientRegistrationDto } from './dto/query-patient-registration.dto.js';
+import { UsersService } from './users.service.js';
+import { RegistrationEventsService } from '../admin/registration-events.service.js';
 
 export interface PatientMatch {
+  userId: string;
   patientId: number | string;
-  patientIdentity: PatientRegistration['patientIdentity'];
+  patientIdentity: {
+    name: string;
+    title?: PatientTitle;
+    age: number;
+    ageMonths?: number;
+    gender?: Gender;
+    phone?: string;
+  };
+  bodyMeasurements?: PatientRegistration['bodyMeasurements'];
+  bloodPressureVitals?: PatientRegistration['bloodPressureVitals'];
+  clinicName?: string;
 }
 
 @Injectable()
@@ -27,8 +44,9 @@ export class PatientRegistrationsService {
   constructor(
     @InjectRepository(PatientRegistration)
     private readonly registrationRepo: MongoRepository<PatientRegistration>,
-    @InjectRepository(PatientIdCounter)
-    private readonly patientIdCounter: MongoRepository<PatientIdCounter>,
+    private readonly usersService: UsersService,
+    @Optional()
+    private readonly registrationEventsService?: RegistrationEventsService,
   ) {}
 
   private parseObjectId(id: string): ObjectId {
@@ -44,14 +62,56 @@ export class PatientRegistrationsService {
     createDto: CreatePatientRegistrationDto,
     existingPatientId?: string,
   ): Promise<PatientRegistration> {
-    const normalizedPhone = this.validatePhone(createDto.patientIdentity.phone);
-    let patientId: number | string;
-    if (existingPatientId) {
-      const [patient] = await this.lookup(existingPatientId);
-      if (!patient) throw new NotFoundException('Patient not found');
-      patientId = patient.patientId;
+    const normalizedPhone = this.usersService.validatePhone(
+      createDto.patientIdentity.phone,
+    );
+
+    let user: User;
+    const explicitUserOrPatientRef = createDto.userId ?? existingPatientId;
+
+    if (explicitUserOrPatientRef) {
+      user = await this.usersService.findOrFailByIdentifier(
+        explicitUserOrPatientRef,
+      );
+
+      if (normalizedPhone !== user.phone) {
+        const phoneOwner = await this.usersService.findByPhone(normalizedPhone);
+        if (phoneOwner && !phoneOwner._id.equals(user._id)) {
+          throw new ConflictException(
+            'This mobile number is already registered to another patient.',
+          );
+        }
+      }
+
+      user = await this.usersService.syncUserBasics(user, {
+        name: createDto.patientIdentity.name,
+        age: createDto.patientIdentity.age,
+      });
     } else {
-      patientId = await this.allocatePatientId();
+      const existingByPhone = await this.usersService.findByPhone(normalizedPhone);
+      if (existingByPhone) {
+        if (createDto.useExistingUser) {
+          user = await this.usersService.syncUserBasics(existingByPhone, {
+            name: createDto.patientIdentity.name,
+            age: createDto.patientIdentity.age,
+          });
+        } else {
+          const latestRegistration =
+            await this.usersService.getLatestRegistrationForUser(existingByPhone);
+          throw new ConflictException({
+            message: 'This mobile number is already registered.',
+            code: 'MOBILE_ALREADY_REGISTERED',
+            existingUser: this.usersService.toUserSummary(existingByPhone),
+            latestRegistration,
+          });
+        }
+      } else {
+        user = await this.usersService.createUser({
+          name: createDto.patientIdentity.name,
+          age: createDto.patientIdentity.age,
+          phone: normalizedPhone,
+        });
+      }
     }
 
     const id = new ObjectId();
@@ -63,10 +123,18 @@ export class PatientRegistrationsService {
 
     const registration = this.registrationRepo.create({
       _id: id,
-      patientId,
+      userId: user._id,
+      patientId: user.patientId,
       clinicName: createDto.clinicName ?? 'Varma Nursing Home',
       language: createDto.language ?? 'en',
-      patientIdentity: { ...createDto.patientIdentity, phone: normalizedPhone },
+      patientIdentity: {
+        name: createDto.patientIdentity.name,
+        title: createDto.patientIdentity.title,
+        age: createDto.patientIdentity.age,
+        ageMonths: createDto.patientIdentity.ageMonths,
+        gender: createDto.patientIdentity.gender,
+        phone: user.phone,
+      },
       bodyMeasurements: {
         height: createDto.bodyMeasurements?.height,
         weight: createDto.bodyMeasurements?.weight,
@@ -82,62 +150,40 @@ export class PatientRegistrationsService {
     });
 
     const saved = await this.registrationRepo.save(registration);
+    this.registrationEventsService?.emitRegistration(
+      saved,
+      Boolean(explicitUserOrPatientRef || createDto.useExistingUser),
+    );
     this.logger.log(
-      `Patient registration created successfully with ID: ${saved._id.toString()}`,
+      `Patient registration created successfully with ID: ${saved._id.toString()} (User: ${user._id.toHexString()})`,
     );
     return saved;
   }
 
-  private async allocatePatientId(): Promise<number> {
-    const counter = await this.patientIdCounter.findOneAndUpdate(
-      { _id: 'patient' },
-      [{ $set: { lastIssued: { $add: [{ $ifNull: ['$lastIssued', 999_999_999_999_999] }, 1] } } }],
-      { upsert: true, returnDocument: 'after' },
-    );
-    const lastIssued: unknown = counter?.lastIssued;
-    if (typeof lastIssued !== 'number' || !Number.isSafeInteger(lastIssued)) {
-      throw new ServiceUnavailableException('Could not allocate a patient ID');
-    }
-    return lastIssued;
-  }
-
-  private validatePhone(phone: string): string {
-    const normalized = normalizePhone(phone);
-    if (!phoneFormat.test(phone) || !/^\d{7,15}$/.test(normalized)) {
-      throw new BadRequestException('Enter a valid telephone number');
-    }
-    return normalized;
-  }
-
   async lookup(identifier: string): Promise<PatientMatch[]> {
-    const legacyId = /^[0-9a-f]{24}$/i.test(identifier) ? identifier.toLowerCase() : undefined;
-    const numericId = /^[1-9]\d{15}$/.test(identifier) ? Number(identifier) : undefined;
-    if (numericId !== undefined && !Number.isSafeInteger(numericId)) return [];
-    const isId = legacyId !== undefined || numericId !== undefined;
-    const rows = await this.registrationRepo.find({
-      where: legacyId
-        ? { $or: [{ patientId: legacyId }, { _id: new ObjectId(legacyId) }] }
-        : numericId !== undefined
-          ? { patientId: numericId }
-          : { 'patientIdentity.phone': this.validatePhone(identifier) },
-      order: { createdAt: 'DESC', _id: 'DESC' },
-    });
-    const patients = new Map<number | string, PatientMatch>();
-    for (const row of rows) {
-      const patientId = row.patientId ?? row._id.toHexString();
-      if (!patients.has(patientId)) {
-        patients.set(patientId, { patientId, patientIdentity: row.patientIdentity });
-      }
-    }
+    const users = await this.usersService.searchByIdentifier(identifier);
+    if (users.length === 0) return [];
 
-    if (legacyId && patients.size && !patients.has(legacyId)) {
-      return this.lookup(String([...patients.keys()][0]));
-    }
-    if (isId || patients.size === 0) return [...patients.values()];
-
-    const phone = normalizePhone(identifier);
-    const currentPatients = await Promise.all([...patients.keys()].map(id => this.lookup(String(id))));
-    return currentPatients.flat().filter(patient => patient.patientIdentity.phone === phone);
+    return Promise.all(
+      users.map(async (user) => {
+        const latest = await this.usersService.getLatestRegistrationForUser(user);
+        return {
+          userId: user._id.toHexString(),
+          patientId: user.patientId,
+          patientIdentity: {
+            name: latest?.patientIdentity?.name ?? user.name,
+            title: latest?.patientIdentity?.title,
+            age: latest?.patientIdentity?.age ?? user.age,
+            ageMonths: latest?.patientIdentity?.ageMonths,
+            gender: latest?.patientIdentity?.gender,
+            phone: user.phone,
+          },
+          bodyMeasurements: latest?.bodyMeasurements,
+          bloodPressureVitals: latest?.bloodPressureVitals,
+          clinicName: latest?.clinicName,
+        };
+      }),
+    );
   }
 
   async findAll(query: QueryPatientRegistrationDto) {
@@ -186,7 +232,9 @@ export class PatientRegistrationsService {
 
     if (updateDto.patientIdentity) {
       const phone = updateDto.patientIdentity.phone;
-      if (phone !== undefined) updateDto.patientIdentity.phone = this.validatePhone(phone);
+      if (phone !== undefined) {
+        updateDto.patientIdentity.phone = this.usersService.validatePhone(phone);
+      }
       Object.assign(registration.patientIdentity, updateDto.patientIdentity);
     }
 

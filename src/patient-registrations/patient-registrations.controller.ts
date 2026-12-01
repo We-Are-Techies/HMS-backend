@@ -78,14 +78,19 @@ export class PatientRegistrationsController {
   }
 
   @Post('lookup')
-  @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Search existing patient by Patient ID or mobile number',
+  })
   lookup(@Body() dto: LookupPatientDto) {
     return this.patientRegistrationsService.lookup(dto.identifier.trim());
   }
 
   @Post('consultations')
-  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({
+    summary: 'Create a new clinical registration linked to an existing patient',
+  })
   createConsultation(@Body() dto: CreateConsultationDto) {
     return this.patientRegistrationsService.create(dto, dto.patientId);
   }

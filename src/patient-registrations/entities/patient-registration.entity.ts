@@ -62,6 +62,9 @@ export class PatientRegistration {
   _id: ObjectId;
 
   @Column()
+  userId?: ObjectId;
+
+  @Column()
   patientId?: number | string;
 
   @Column()

@@ -24,6 +24,9 @@ export class Admin {
   @Column({ default: 'admin' })
   role: string;
 
+  @Column({ default: 'Varma Nursing Home' })
+  clinicName?: string;
+
   @CreateDateColumn({ type: 'timestamp' })
   createdAt: Date;
 

@@ -50,6 +50,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       name: admin.name,
       email: admin.email,
       role: admin.role,
+      clinicName: admin.clinicName || 'Varma Nursing Home',
     };
   }
 }

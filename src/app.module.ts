@@ -5,6 +5,8 @@ import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { PatientRegistrationsModule } from './patient-registrations/patient-registrations.module.js';
 import { PatientRegistration } from './patient-registrations/entities/patient-registration.entity.js';
+import { User } from './patient-registrations/entities/user.entity.js';
+import { PatientIdCounter } from './patient-registrations/entities/patient-id-counter.entity.js';
 import { AdminModule } from './admin/admin.module.js';
 import { Admin } from './admin/entities/admin.entity.js';
 
@@ -26,7 +28,7 @@ import { Admin } from './admin/entities/admin.entity.js';
           'MONGODB_DATABASE',
           'varma_nursing_home',
         ),
-        entities: [PatientRegistration, Admin],
+        entities: [PatientRegistration, User, PatientIdCounter, Admin],
         synchronize: true,
         autoLoadEntities: true,
       }),
@@ -37,4 +39,4 @@ import { Admin } from './admin/entities/admin.entity.js';
   controllers: [AppController],
   providers: [AppService],
 })
-export class AppModule {}
+export class AppModule { }

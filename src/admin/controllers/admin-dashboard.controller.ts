@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, MessageEvent, Param, Query, Sse, UseGuards } from '@nestjs/common';
 import {
   ApiTags,
   ApiOperation,
@@ -7,10 +7,12 @@ import {
   ApiBearerAuth,
   ApiCookieAuth,
 } from '@nestjs/swagger';
+import type { Observable } from 'rxjs';
 import { AdminService } from '../admin.service.js';
 import { AdminQueryPatientsDto } from '../dto/admin-query-patients.dto.js';
 import { DashboardStatsDto } from '../dto/dashboard-stats.dto.js';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard.js';
+import { RegistrationEventsService } from '../registration-events.service.js';
 
 @ApiTags('Admin Dashboard & Patient Management')
 @Controller('admin')
@@ -18,7 +20,18 @@ import { JwtAuthGuard } from '../guards/jwt-auth.guard.js';
 @ApiBearerAuth()
 @ApiCookieAuth('admin_token')
 export class AdminDashboardController {
-  constructor(private readonly adminService: AdminService) {}
+  constructor(
+    private readonly adminService: AdminService,
+    private readonly registrationEventsService: RegistrationEventsService,
+  ) {}
+
+  @Sse('events')
+  @ApiOperation({
+    summary: 'Real-time SSE stream for new patient registrations',
+  })
+  streamEvents(): Observable<MessageEvent> {
+    return this.registrationEventsService.events$;
+  }
 
   @Get('dashboard/stats')
   @ApiOperation({

@@ -28,14 +28,15 @@ describe('patient registration input', () => {
   });
 
   it('accepts boundary values and either BP field by itself', async () => {
-    expect(await check({ bodyMeasurements: { weight: 0.1, height: 0 }, bloodPressureVitals: { diastolic: 160 } })).toEqual([]);
-    expect(await check({ bodyMeasurements: { weight: 150, height: 220 }, bloodPressureVitals: { systolic: 60 } })).toEqual([]);
+    expect(await check({ bodyMeasurements: { weight: 1, height: 10 }, bloodPressureVitals: { diastolic: 160 } })).toEqual([]);
+    expect(await check({ bodyMeasurements: { weight: 200, height: 220 }, bloodPressureVitals: { systolic: 60 } })).toEqual([]);
   });
 
   it.each([
-    { bodyMeasurements: { weight: 0.09 } },
+    { bodyMeasurements: { weight: 0.9 } },
     { bodyMeasurements: { weight: 1.23 } },
-    { bodyMeasurements: { weight: 150.1 } },
+    { bodyMeasurements: { weight: 200.1 } },
+    { bodyMeasurements: { height: 9 } },
     { bodyMeasurements: { height: 1.5 } },
     { bodyMeasurements: { height: 221 } },
     { bloodPressureVitals: { systolic: 59 } },

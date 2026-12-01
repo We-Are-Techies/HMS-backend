@@ -2,6 +2,7 @@ import {
   Controller,
   Post,
   Get,
+  Patch,
   Body,
   Res,
   UseGuards,
@@ -18,7 +19,7 @@ import {
 import type { Response } from 'express';
 import { AdminService } from '../admin.service.js';
 import { LoginAdminDto } from '../dto/login-admin.dto.js';
-import { AdminProfileDto } from '../dto/admin-profile.dto.js';
+import { AdminProfileDto, UpdateAdminProfileDto } from '../dto/admin-profile.dto.js';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard.js';
 import { CurrentAdmin } from '../decorators/current-admin.decorator.js';
 
@@ -77,5 +78,31 @@ export class AdminAuthController {
       statusCode: 200,
       admin,
     };
+  }
+
+  @Patch('profile')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiCookieAuth('admin_token')
+  @ApiOperation({
+    summary: 'Update admin email, password, and global clinic name',
+  })
+  @ApiResponse({ status: 200, description: 'Admin settings updated successfully.' })
+  updateProfile(
+    @CurrentAdmin() admin: any,
+    @Body() dto: UpdateAdminProfileDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return this.adminService.updateProfile(admin.id, dto, res);
+  }
+
+  @Get('clinic-settings')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Get public clinic name setting',
+  })
+  @ApiResponse({ status: 200, description: 'Returns configured clinic name.' })
+  getClinicSettings() {
+    return this.adminService.getClinicSettings();
   }
 }

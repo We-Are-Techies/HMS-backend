@@ -9,6 +9,7 @@ import { AdminService } from './admin.service.js';
 import { AdminAuthController } from './controllers/admin-auth.controller.js';
 import { AdminDashboardController } from './controllers/admin-dashboard.controller.js';
 import { JwtStrategy } from './strategies/jwt.strategy.js';
+import { RegistrationEventsService } from './registration-events.service.js';
 
 @Module({
   imports: [
@@ -29,7 +30,7 @@ import { JwtStrategy } from './strategies/jwt.strategy.js';
     }),
   ],
   controllers: [AdminAuthController, AdminDashboardController],
-  providers: [AdminService, JwtStrategy],
-  exports: [AdminService, JwtModule, PassportModule],
+  providers: [AdminService, JwtStrategy, RegistrationEventsService],
+  exports: [AdminService, RegistrationEventsService, JwtModule, PassportModule],
 })
 export class AdminModule {}
