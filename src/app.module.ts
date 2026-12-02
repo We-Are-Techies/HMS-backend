@@ -10,6 +10,7 @@ import { UserRecord } from './patient-registrations/entities/user-record.entity.
 import { PatientIdCounter } from './patient-registrations/entities/patient-id-counter.entity.js';
 import { AdminModule } from './admin/admin.module.js';
 import { Admin } from './admin/entities/admin.entity.js';
+import { mongoMigrations } from './database/migrations/index.js';
 
 @Module({
   imports: [
@@ -30,7 +31,10 @@ import { Admin } from './admin/entities/admin.entity.js';
           'varma_nursing_home',
         ),
         entities: [PatientRegistration, User, UserRecord, PatientIdCounter, Admin],
-        synchronize: true,
+        migrations: mongoMigrations,
+        migrationsTableName: 'migrations',
+        migrationsRun: configService.get<string>('TYPEORM_MIGRATIONS_RUN', 'true') !== 'false',
+        synchronize: configService.get<string>('TYPEORM_SYNCHRONIZE', 'false') === 'true',
         autoLoadEntities: true,
       }),
     }),
