@@ -1,0 +1,45 @@
+services:
+  frontend:
+    build: ../../HMS-frontend
+    ports:
+      - "127.0.0.1:${HMS_FRONTEND_PORT:-5173}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  backend:
+    build: ..
+    environment:
+      # Keep local HTTP session cookies usable.
+      NODE_ENV: development
+      PORT: "5000"
+      MONGODB_URI: mongodb://mongo:27017/varma_nursing_home
+      MONGODB_DATABASE: varma_nursing_home
+      JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET in HMS-backend/.env}"
+      JWT_EXPIRATION: "${JWT_EXPIRATION:-1d}"
+      ADMIN_DEFAULT_EMAIL: "${ADMIN_DEFAULT_EMAIL:-admin@varmanursinghome.com}"
+      ADMIN_DEFAULT_NAME: "${ADMIN_DEFAULT_NAME:-Varma Admin}"
+      ADMIN_DEFAULT_PASSWORD: "${ADMIN_DEFAULT_PASSWORD:?Set ADMIN_DEFAULT_PASSWORD in HMS-backend/.env}"
+    depends_on:
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5000/api/v1').then(response => { if (!response.ok) process.exitCode = 1 }).catch(() => { process.exitCode = 1 })"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 15s
+
+  mongo:
+    image: mongo:8.0
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "quit(db.adminCommand({ ping: 1 }).ok === 1 ? 0 : 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+volumes:
+  mongo_data:
