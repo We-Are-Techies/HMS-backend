@@ -1,35 +1,79 @@
-import { ApiProperty } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
-import { ValidateNested, IsNotEmptyObject } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform, Type } from 'class-transformer';
+import {
+  IsBoolean,
+  IsIn,
+  IsMongoId,
+  IsObject,
+  IsString,
+  Length,
+  ValidateIf,
+  ValidateNested,
+} from 'class-validator';
 import { PatientIdentityDto } from './patient-identity.dto.js';
 import { BodyMeasurementsDto } from './body-measurements.dto.js';
 import { BloodPressureVitalsDto } from './blood-pressure-vitals.dto.js';
 
 export class CreatePatientRegistrationDto {
-  @ApiProperty({
-    type: PatientIdentityDto,
-    description: 'Patient demographic and identity details',
+  @ApiPropertyOptional({ example: 'Varma Nursing Home' })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @ValidateIf((_, value) => value !== undefined)
+  @IsString()
+  @Length(1, 120)
+  clinicName?: string;
+
+  @ApiPropertyOptional({ enum: ['en', 'ta'] })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsIn(['en', 'ta'])
+  language?: 'en' | 'ta';
+
+  @ApiPropertyOptional({
+    description: 'Optional existing User ObjectId to link this registration to',
   })
-  @IsNotEmptyObject({}, { message: 'patientIdentity must not be empty' })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsMongoId()
+  userId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Explicitly allow linking to an existing user with the same mobile number',
+  })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsBoolean()
+  useExistingUser?: boolean;
+
+  @ApiProperty({ type: PatientIdentityDto })
+  @IsObject()
   @ValidateNested()
   @Type(() => PatientIdentityDto)
   patientIdentity: PatientIdentityDto;
 
-  @ApiProperty({
-    type: BodyMeasurementsDto,
-    description: 'Patient body measurements (height & weight)',
-  })
-  @IsNotEmptyObject({}, { message: 'bodyMeasurements must not be empty' })
+  @ApiPropertyOptional({ type: BodyMeasurementsDto })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsObject()
   @ValidateNested()
   @Type(() => BodyMeasurementsDto)
-  bodyMeasurements: BodyMeasurementsDto;
+  bodyMeasurements?: BodyMeasurementsDto;
 
-  @ApiProperty({
-    type: BloodPressureVitalsDto,
-    description: 'Patient blood pressure vitals (systolic & diastolic)',
-  })
-  @IsNotEmptyObject({}, { message: 'bloodPressureVitals must not be empty' })
+  @ApiPropertyOptional({ type: BloodPressureVitalsDto })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsObject()
   @ValidateNested()
   @Type(() => BloodPressureVitalsDto)
-  bloodPressureVitals: BloodPressureVitalsDto;
+  bloodPressureVitals?: BloodPressureVitalsDto;
+}
+
+export class CreateConsultationDto extends CreatePatientRegistrationDto {
+  @ApiProperty({ example: 'VARM000001' })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @Length(1, 64)
+  patientId: string;
+}
+
+export class LookupPatientDto {
+  @ApiProperty({ description: 'Patient ID or telephone number' })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @Length(1, 40)
+  identifier: string;
 }

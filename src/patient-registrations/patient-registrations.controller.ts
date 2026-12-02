@@ -1,5 +1,7 @@
+import { JwtAuthGuard } from '../admin/guards/jwt-auth.guard.js';
 import {
   Controller,
+  UseGuards,
   Get,
   Post,
   Body,
@@ -19,7 +21,8 @@ import {
   ApiBody,
 } from '@nestjs/swagger';
 import { PatientRegistrationsService } from './patient-registrations.service.js';
-import { CreatePatientRegistrationDto } from './dto/create-patient-registration.dto.js';
+import { UsersService } from './users.service.js';
+import { CreateConsultationDto, CreatePatientRegistrationDto, LookupPatientDto } from './dto/create-patient-registration.dto.js';
 import { UpdatePatientRegistrationDto } from './dto/update-patient-registration.dto.js';
 import { QueryPatientRegistrationDto } from './dto/query-patient-registration.dto.js';
 
@@ -28,6 +31,7 @@ import { QueryPatientRegistrationDto } from './dto/query-patient-registration.dt
 export class PatientRegistrationsController {
   constructor(
     private readonly patientRegistrationsService: PatientRegistrationsService,
+    private readonly usersService: UsersService,
   ) {}
 
   @Post()
@@ -75,6 +79,25 @@ export class PatientRegistrationsController {
     return this.patientRegistrationsService.create(createDto);
   }
 
+  @Post('lookup')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Search existing patient by Patient ID or mobile number',
+  })
+  lookup(@Body() dto: LookupPatientDto) {
+    return this.patientRegistrationsService.lookup(dto.identifier.trim());
+  }
+
+  @Post('consultations')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({
+    summary: 'Create a new clinical registration linked to an existing patient',
+  })
+  createConsultation(@Body() dto: CreateConsultationDto) {
+    return this.patientRegistrationsService.create(dto, dto.patientId);
+  }
+
+  @UseGuards(JwtAuthGuard)
   @Get()
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
@@ -104,6 +127,19 @@ export class PatientRegistrationsController {
     return this.patientRegistrationsService.findAll(query);
   }
 
+  @UseGuards(JwtAuthGuard)
+  @Get('user-records/:identifier')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Get historical user_record snapshots for an existing user',
+    description:
+      'Returns all old-data snapshots archived in user_record whenever an existing user updated their data, keyed by userId and unique recordId.',
+  })
+  getUserRecords(@Param('identifier') identifier: string) {
+    return this.usersService.getUserRecords(identifier);
+  }
+
+  @UseGuards(JwtAuthGuard)
   @Get(':id')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
@@ -123,6 +159,7 @@ export class PatientRegistrationsController {
     return this.patientRegistrationsService.findOne(id);
   }
 
+  @UseGuards(JwtAuthGuard)
   @Patch(':id')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
@@ -145,6 +182,7 @@ export class PatientRegistrationsController {
     return this.patientRegistrationsService.update(id, updateDto);
   }
 
+  @UseGuards(JwtAuthGuard)
   @Delete(':id')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({

@@ -3,6 +3,7 @@ import {
   UnauthorizedException,
   NotFoundException,
   BadRequestException,
+  ConflictException,
   Logger,
   OnApplicationBootstrap,
 } from '@nestjs/common';
@@ -16,6 +17,7 @@ import type { Response } from 'express';
 import { Admin } from './entities/admin.entity.js';
 import { PatientRegistration } from '../patient-registrations/entities/patient-registration.entity.js';
 import { LoginAdminDto } from './dto/login-admin.dto.js';
+import { UpdateAdminProfileDto } from './dto/admin-profile.dto.js';
 import { AdminQueryPatientsDto } from './dto/admin-query-patients.dto.js';
 
 @Injectable()
@@ -29,7 +31,7 @@ export class AdminService implements OnApplicationBootstrap {
     private readonly patientRepo: Repository<PatientRegistration>,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
-  ) {}
+  ) { }
 
   /**
    * Automatically seed initial admin user if none exists in MongoDB.
@@ -56,6 +58,7 @@ export class AdminService implements OnApplicationBootstrap {
           email: defaultEmail,
           password: hashedPassword,
           role: 'admin',
+          clinicName: 'Varma Nursing Home',
         });
 
         await this.adminRepo.save(admin);
@@ -120,6 +123,92 @@ export class AdminService implements OnApplicationBootstrap {
         name: admin.name,
         email: admin.email,
         role: admin.role,
+        clinicName: admin.clinicName || 'Varma Nursing Home',
+      },
+    };
+  }
+
+  /**
+   * Public clinic settings (returns active clinic name for the entire UI).
+   */
+  async getClinicSettings() {
+    const admin = await this.adminRepo.findOne({ where: {} as any });
+    return {
+      statusCode: 200,
+      clinicName: admin?.clinicName || 'Varma Nursing Home',
+    };
+  }
+
+  /**
+   * Update authenticated admin's email, password, and/or global clinic name.
+   */
+  async updateProfile(
+    adminId: string,
+    dto: UpdateAdminProfileDto,
+    res: Response,
+  ) {
+    if (!ObjectId.isValid(adminId)) {
+      throw new BadRequestException('Invalid admin ID');
+    }
+
+    const admin = await this.adminRepo.findOne({
+      where: { _id: new ObjectId(adminId) } as any,
+    });
+
+    if (!admin) {
+      throw new NotFoundException('Admin account not found');
+    }
+
+    if (dto.email !== undefined) {
+      const normalizedEmail = dto.email.trim().toLowerCase();
+      if (normalizedEmail !== admin.email) {
+        const duplicate = await this.adminRepo.findOne({
+          where: { email: normalizedEmail } as any,
+        });
+        if (duplicate && !duplicate._id.equals(admin._id)) {
+          throw new ConflictException('Another admin account already uses this email address');
+        }
+        admin.email = normalizedEmail;
+      }
+    }
+
+    if (dto.password !== undefined && dto.password.trim() !== '') {
+      admin.password = await bcrypt.hash(dto.password, 10);
+    }
+
+    if (dto.clinicName !== undefined && dto.clinicName.trim() !== '') {
+      admin.clinicName = dto.clinicName.trim();
+    }
+
+    const saved = await this.adminRepo.save(admin);
+
+    // Refresh JWT cookie so session remains valid if email changed
+    const payload = {
+      sub: saved._id.toString(),
+      email: saved.email,
+      role: saved.role,
+    };
+    const accessToken = this.jwtService.sign(payload);
+    res.cookie('admin_token', accessToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      maxAge: 24 * 60 * 60 * 1000,
+      path: '/',
+    });
+
+    this.logger.log(`Admin profile/clinic settings updated for ${saved.email} (Clinic: ${saved.clinicName})`);
+
+    return {
+      statusCode: 200,
+      success: true,
+      message: 'Settings updated successfully',
+      admin: {
+        id: saved._id.toString(),
+        name: saved.name,
+        email: saved.email,
+        role: saved.role,
+        clinicName: saved.clinicName || 'Varma Nursing Home',
       },
     };
   }
@@ -151,7 +240,7 @@ export class AdminService implements OnApplicationBootstrap {
       order: { createdAt: 'DESC' },
     });
 
-    const totalPatients = allPatients.length;
+    const totalPatients = new Set(allPatients.map(patient => patient.patientId ?? patient._id.toHexString())).size;
 
     // Filter today's registrations
     const todayRegistrations = allPatients.filter((p) => {
@@ -218,7 +307,9 @@ export class AdminService implements OnApplicationBootstrap {
       const term = query.search.trim().toLowerCase();
       records = records.filter(
         (r) =>
-          r.patientIdentity?.name?.toLowerCase().includes(term) ||
+          [r.patientIdentity?.title, r.patientIdentity?.name].filter(Boolean).join(' ').toLowerCase().includes(term) ||
+          String(r.patientId ?? r._id.toHexString()).toLowerCase().includes(term) ||
+          (r.patientIdentity?.phone ?? '').toLowerCase().includes(term) ||
           r._id?.toString()?.toLowerCase().includes(term),
       );
     }
