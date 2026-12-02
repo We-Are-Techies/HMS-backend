@@ -1,0 +1,187 @@
+---
+- name: Deploy HMS on Amazon Linux 2023
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    hms_path: /opt/hms
+    compose_version: v2.39.4
+    compose_command: docker compose --project-name hms --project-directory /opt/hms --env-file /opt/hms/release.env -f /opt/hms/compose.production.yaml
+  tasks:
+    - name: Install Docker
+      ansible.builtin.dnf:
+        name: docker
+        state: present
+
+    - name: Start Docker
+      ansible.builtin.systemd:
+        name: docker
+        enabled: true
+        state: started
+
+    - name: Create the Compose plugin directory
+      ansible.builtin.file:
+        path: /usr/local/lib/docker/cli-plugins
+        state: directory
+        mode: '0755'
+
+    - name: Install the pinned Docker Compose plugin
+      ansible.builtin.get_url:
+        url: "https://github.com/docker/compose/releases/download/{{ compose_version }}/docker-compose-linux-x86_64"
+        checksum: "sha256:7af95166a730b87e172d4fc9aefea8725d3c6c7327d59149267b452114ddb7d4"
+        dest: /usr/local/lib/docker/cli-plugins/docker-compose
+        mode: '0755'
+
+    - name: Check active swap devices
+      ansible.builtin.command: swapon --show=NAME --noheadings
+      register: active_swap
+      changed_when: false
+
+    - name: Create swap for short memory spikes
+      when: "'/swapfile' not in active_swap.stdout_lines"
+      block:
+        - name: Allocate a 1 GiB swap file
+          ansible.builtin.command: dd if=/dev/zero of=/swapfile bs=1M count=1024 status=none
+          args:
+            creates: /swapfile
+        - name: Restrict swap file permissions
+          ansible.builtin.file:
+            path: /swapfile
+            mode: '0600'
+        - name: Format and activate swap
+          ansible.builtin.shell: mkswap /swapfile && swapon /swapfile
+
+    - name: Persist swap across restarts
+      ansible.builtin.lineinfile:
+        path: /etc/fstab
+        regexp: '^/swapfile\s'
+        line: /swapfile none swap sw 0 0
+
+    - name: Read production parameters on EC2
+      ansible.builtin.command:
+        argv:
+          - aws
+          - ssm
+          - get-parameter
+          - --region
+          - "{{ aws_region }}"
+          - --name
+          - "{{ parameter_prefix }}/{{ item }}"
+          - --with-decryption
+          - --query
+          - Parameter.Value
+          - --output
+          - text
+      loop: [config, tls-fullchain, tls-key]
+      register: secure_parameters
+      changed_when: false
+      no_log: true
+
+    - name: Parse configuration
+      ansible.builtin.set_fact:
+        hms_config: "{{ secure_parameters.results[0].stdout | from_json }}"
+      no_log: true
+
+    - name: Validate production environment values before writing files
+      ansible.builtin.assert:
+        that:
+          - hms_config.DOMAIN is match('^[a-zA-Z0-9][a-zA-Z0-9.-]+$')
+          - hms_config.JWT_SECRET is match('^[A-Fa-f0-9]{64}$')
+          - hms_config.MONGO_ROOT_PASSWORD is match('^[A-Fa-f0-9]{64}$')
+          - hms_config.MONGO_APP_PASSWORD is match('^[A-Fa-f0-9]{64}$')
+          - hms_config.MONGO_APP_PASSWORD != hms_config.MONGO_ROOT_PASSWORD
+          - hms_config.ADMIN_DEFAULT_PASSWORD | length >= 16
+          - hms_config.ADMIN_DEFAULT_EMAIL is match('^[^\\s@]+@[^\\s@]+$')
+          - (hms_config.ADMIN_DEFAULT_PASSWORD.splitlines() | length) == 1
+          - (hms_config.ADMIN_DEFAULT_NAME.splitlines() | length) == 1
+      no_log: true
+
+    - name: Create protected deployment directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: '0700'
+      loop:
+        - "{{ hms_path }}"
+        - "{{ hms_path }}/tls"
+        - "{{ hms_path }}/nginx"
+
+    - name: Install release configuration and secrets
+      ansible.builtin.copy:
+        dest: "{{ hms_path }}/{{ item.path }}"
+        content: "{{ item.content }}"
+        mode: '0600'
+      loop:
+        - path: release.env
+          content: |
+            FRONTEND_IMAGE={{ frontend_image }}
+            BACKEND_IMAGE={{ backend_image }}
+        - path: backend.env
+          content: |
+            JWT_SECRET={{ hms_config.JWT_SECRET }}
+            JWT_EXPIRATION=1d
+            ADMIN_DEFAULT_EMAIL={{ hms_config.ADMIN_DEFAULT_EMAIL }}
+            ADMIN_DEFAULT_PASSWORD={{ hms_config.ADMIN_DEFAULT_PASSWORD }}
+            ADMIN_DEFAULT_NAME={{ hms_config.ADMIN_DEFAULT_NAME }}
+            MONGODB_URI=mongodb://hms_app:{{ hms_config.MONGO_APP_PASSWORD }}@mongo:27017/varma_nursing_home?authSource=varma_nursing_home
+        - path: mongo.env
+          content: |
+            MONGO_INITDB_ROOT_PASSWORD={{ hms_config.MONGO_ROOT_PASSWORD }}
+            MONGO_APP_PASSWORD={{ hms_config.MONGO_APP_PASSWORD }}
+        - path: tls/fullchain.pem
+          content: "{{ secure_parameters.results[1].stdout ~ '\n' }}"
+        - path: tls/privkey.pem
+          content: "{{ secure_parameters.results[2].stdout ~ '\n' }}"
+      no_log: true
+
+    - name: Install Compose and MongoDB initialization files
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: "{{ hms_path }}/{{ item }}"
+        mode: '0644'
+      loop: [compose.production.yaml, mongo-init.js]
+
+    - name: Install production Nginx configuration
+      ansible.builtin.template:
+        src: nginx.conf.j2
+        dest: "{{ hms_path }}/nginx/default.conf"
+        mode: '0644'
+
+    - name: Authenticate Docker to ECR with the EC2 role
+      ansible.builtin.shell: |
+        set -o pipefail
+        aws ecr get-login-password --region {{ aws_region | quote }} |
+          docker login --username AWS --password-stdin {{ registry | quote }}
+      args:
+        executable: /bin/bash
+      no_log: true
+
+    - name: Deploy the selected release and wait for service health
+      block:
+        - name: Pull the selected images
+          ansible.builtin.command: "{{ compose_command }} pull"
+        - name: Start the release
+          ansible.builtin.command: "{{ compose_command }} up -d --wait --wait-timeout 240"
+        - name: Reload the frontend certificate and configuration
+          ansible.builtin.command: "{{ compose_command }} exec -T frontend nginx -s reload"
+        - name: Verify HTTPS and the proxied API locally
+          ansible.builtin.command:
+            argv:
+              - curl
+              - --fail
+              - --silent
+              - --show-error
+              - --max-time
+              - '10'
+              - --resolve
+              - "{{ hms_config.DOMAIN }}:443:127.0.0.1"
+              - "https://{{ hms_config.DOMAIN }}/api/v1"
+          register: health_result
+          until: health_result.rc == 0
+          retries: 5
+          delay: 2
+          changed_when: false
+      always:
+        - name: Remove the temporary ECR login
+          ansible.builtin.command: docker logout {{ registry }}
+          changed_when: false

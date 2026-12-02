@@ -1,0 +1,28 @@
+server {
+    listen 443 ssl;
+    server_name {{ hms_config.DOMAIN }};
+    ssl_certificate /etc/nginx/tls/fullchain.pem;
+    ssl_certificate_key /etc/nginx/tls/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    root /usr/share/nginx/html;
+
+    # Access logs would include identifiers from patient lookup query strings.
+    access_log off;
+    error_log /dev/stderr crit;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy no-referrer always;
+    resolver 127.0.0.11 valid=10s ipv6=off;
+
+    location ~ ^/api/docs(?:/|-|$) { return 404; }
+    location ~ ^/api(?:/|$) {
+        set $backend http://backend:5000;
+        proxy_pass $backend;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_buffering off;
+        proxy_read_timeout 1h;
+        expires -1;
+    }
+
+    location / { try_files $uri $uri/ /index.html; }
+}

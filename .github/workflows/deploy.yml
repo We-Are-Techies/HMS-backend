@@ -1,0 +1,46 @@
+name: Deploy HMS to EC2
+on:
+  workflow_dispatch:
+    inputs:
+      frontend_digest:
+        description: Frontend ECR digest from the publish job
+        required: true
+        type: string
+      backend_digest:
+        description: Backend ECR digest from the publish job
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hms-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        with:
+          aws-region: ${{ vars.AWS_REGION }}
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+      - name: Run Ansible through AWS Systems Manager
+        env:
+          INSTANCE_ID: ${{ vars.HMS_INSTANCE_ID }}
+          PARAMETER_PREFIX: ${{ vars.HMS_PARAMETER_PREFIX }}
+          FRONTEND_REPOSITORY: ${{ vars.HMS_FRONTEND_ECR_REPOSITORY }}
+          BACKEND_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+          FRONTEND_DIGEST: ${{ inputs.frontend_digest }}
+          BACKEND_DIGEST: ${{ inputs.backend_digest }}
+        run: python3 deploy/aws/deploy_ssm.py

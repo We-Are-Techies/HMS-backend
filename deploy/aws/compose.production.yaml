@@ -1,0 +1,55 @@
+x-service: &service
+  restart: unless-stopped
+  logging:
+    driver: local
+services:
+  frontend:
+    <<: *service
+    image: ${FRONTEND_IMAGE:?}
+    ports: ["443:443"]
+    volumes:
+      - ./nginx:/etc/nginx/conf.d:ro
+      - ./tls:/etc/nginx/tls:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+  backend:
+    <<: *service
+    image: ${BACKEND_IMAGE:?}
+    env_file:
+      - path: ./backend.env
+        format: raw
+    environment:
+      NODE_ENV: production
+      PORT: "5000"
+      MONGODB_DATABASE: varma_nursing_home
+    depends_on:
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5000/api/v1').then(r=>{if(!r.ok)process.exitCode=1}).catch(()=>{process.exitCode=1})"]
+      interval: 5s
+      timeout: 3s
+      start_period: 15s
+      retries: 20
+  mongo:
+    <<: *service
+    image: mongo:8.0@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
+    command: ["mongod", "--wiredTigerCacheSizeGB", "0.256"]
+    env_file:
+      - path: ./mongo.env
+        format: raw
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: hms_root
+      MONGO_INITDB_DATABASE: varma_nursing_home
+    volumes:
+      - mongo_data:/data/db
+      - ./mongo-init.js:/docker-entrypoint-initdb.d/10-hms.js:ro
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--host", "mongo", "varma_nursing_home", "--eval", "db.auth('hms_app', process.env.MONGO_APP_PASSWORD); quit(db.runCommand({connectionStatus:1}).authInfo.authenticatedUsers.some(u => u.user === 'hms_app' && u.db === 'varma_nursing_home') ? 0 : 1);"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 15
+volumes:
+  mongo_data:
