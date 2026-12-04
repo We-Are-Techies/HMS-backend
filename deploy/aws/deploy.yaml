@@ -66,26 +66,24 @@
           - --region
           - "{{ aws_region }}"
           - --name
-          - "{{ parameter_prefix }}/{{ item }}"
+          - "{{ parameter_prefix }}/config"
           - --with-decryption
           - --query
           - Parameter.Value
           - --output
           - text
-      loop: [config, tls-fullchain, tls-key]
       register: secure_parameters
       changed_when: false
       no_log: true
 
     - name: Parse configuration
       ansible.builtin.set_fact:
-        hms_config: "{{ secure_parameters.results[0].stdout | from_json }}"
+        hms_config: "{{ secure_parameters.stdout | from_json }}"
       no_log: true
 
     - name: Validate production environment values before writing files
       ansible.builtin.assert:
         that:
-          - hms_config.DOMAIN is match('^[a-zA-Z0-9][a-zA-Z0-9.-]+$')
           - hms_config.JWT_SECRET is match('^[A-Fa-f0-9]{64}$')
           - hms_config.MONGO_ROOT_PASSWORD is match('^[A-Fa-f0-9]{64}$')
           - hms_config.MONGO_APP_PASSWORD is match('^[A-Fa-f0-9]{64}$')
@@ -103,7 +101,6 @@
         mode: '0700'
       loop:
         - "{{ hms_path }}"
-        - "{{ hms_path }}/tls"
         - "{{ hms_path }}/nginx"
 
     - name: Install release configuration and secrets
@@ -128,10 +125,6 @@
           content: |
             MONGO_INITDB_ROOT_PASSWORD={{ hms_config.MONGO_ROOT_PASSWORD }}
             MONGO_APP_PASSWORD={{ hms_config.MONGO_APP_PASSWORD }}
-        - path: tls/fullchain.pem
-          content: "{{ secure_parameters.results[1].stdout ~ '\n' }}"
-        - path: tls/privkey.pem
-          content: "{{ secure_parameters.results[2].stdout ~ '\n' }}"
       no_log: true
 
     - name: Install Compose and MongoDB initialization files
@@ -162,9 +155,9 @@
           ansible.builtin.command: "{{ compose_command }} pull"
         - name: Start the release
           ansible.builtin.command: "{{ compose_command }} up -d --wait --wait-timeout 240"
-        - name: Reload the frontend certificate and configuration
+        - name: Reload the frontend configuration
           ansible.builtin.command: "{{ compose_command }} exec -T frontend nginx -s reload"
-        - name: Verify HTTPS and the proxied API locally
+        - name: Verify HTTP and the proxied API locally
           ansible.builtin.command:
             argv:
               - curl
@@ -173,9 +166,7 @@
               - --show-error
               - --max-time
               - '10'
-              - --resolve
-              - "{{ hms_config.DOMAIN }}:443:127.0.0.1"
-              - "https://{{ hms_config.DOMAIN }}/api/v1"
+              - http://127.0.0.1/api/v1
           register: health_result
           until: health_result.rc == 0
           retries: 5

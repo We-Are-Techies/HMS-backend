@@ -72,7 +72,7 @@ def main():
             raise
         status = result["Status"]
         if status == "Success":
-            print("Ansible deployment and HTTPS smoke check passed.")
+            print("Ansible deployment and HTTP smoke check passed.")
             return
         if status not in {"Pending", "InProgress", "Delayed"}:
             raise SystemExit(f"Deployment {status}. Inspect SSM command {command} in AWS.")

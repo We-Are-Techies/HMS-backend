@@ -1,9 +1,6 @@
 server {
-    listen 443 ssl;
-    server_name {{ hms_config.DOMAIN }};
-    ssl_certificate /etc/nginx/tls/fullchain.pem;
-    ssl_certificate_key /etc/nginx/tls/privkey.pem;
-    ssl_protocols TLSv1.2 TLSv1.3;
+    listen 80;
+    server_name _;
     root /usr/share/nginx/html;
 
     # Access logs would include identifiers from patient lookup query strings.
@@ -18,7 +15,7 @@ server {
         set $backend http://backend:5000;
         proxy_pass $backend;
         proxy_set_header Host $http_host;
-        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Proto $scheme;
         proxy_buffering off;
         proxy_read_timeout 1h;
         expires -1;
