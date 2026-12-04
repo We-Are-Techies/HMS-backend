@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: '2010-09-09'
-Description: One public HTTPS HMS application host in an existing public subnet
+Description: One public HTTP HMS application host in an existing public subnet
 Parameters:
   VpcId:
     Type: AWS::EC2::VPC::Id
@@ -22,6 +22,21 @@ Parameters:
     Type: String
     Description: GitHub owner/repo for the backend
     AllowedPattern: '[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+'
+  GithubOwnerId:
+    Type: String
+    Default: ''
+    AllowedPattern: '[0-9]*'
+  FrontendGithubRepoId:
+    Type: String
+    Default: ''
+    AllowedPattern: '[0-9]*'
+  BackendGithubRepoId:
+    Type: String
+    Default: ''
+    AllowedPattern: '[0-9]*'
+Conditions:
+  HasFrontendIds: !And [!Not [!Equals [!Ref GithubOwnerId, '']], !Not [!Equals [!Ref FrontendGithubRepoId, '']]]
+  HasBackendIds: !And [!Not [!Equals [!Ref GithubOwnerId, '']], !Not [!Equals [!Ref BackendGithubRepoId, '']]]
 Resources:
   FrontendRegistry:
     Type: AWS::ECR::Repository
@@ -40,8 +55,8 @@ Resources:
       VpcId: !Ref VpcId
       SecurityGroupIngress:
         - IpProtocol: tcp
-          FromPort: 443
-          ToPort: 443
+          FromPort: 80
+          ToPort: 80
           CidrIp: 0.0.0.0/0
   InstanceRole:
     Type: AWS::IAM::Role
@@ -103,7 +118,15 @@ Resources:
             Condition:
               StringEquals:
                 'token.actions.githubusercontent.com:aud': sts.amazonaws.com
-                'token.actions.githubusercontent.com:sub': !Sub repo:${FrontendGithubRepo}:ref:refs/heads/main
+                'token.actions.githubusercontent.com:sub':
+                  - !Sub 'repo:${FrontendGithubRepo}:ref:refs/heads/main'
+                  - !If
+                    - HasFrontendIds
+                    - !Sub
+                      - 'repo:${Owner}@${GithubOwnerId}/${Repo}@${FrontendGithubRepoId}:ref:refs/heads/main'
+                      - Owner: !Select [0, !Split ['/', !Ref FrontendGithubRepo]]
+                        Repo: !Select [1, !Split ['/', !Ref FrontendGithubRepo]]
+                    - !Ref AWS::NoValue
   BackendPublisher:
     Type: AWS::IAM::Role
     Properties:
@@ -116,7 +139,15 @@ Resources:
             Condition:
               StringEquals:
                 'token.actions.githubusercontent.com:aud': sts.amazonaws.com
-                'token.actions.githubusercontent.com:sub': !Sub repo:${BackendGithubRepo}:ref:refs/heads/main
+                'token.actions.githubusercontent.com:sub':
+                  - !Sub 'repo:${BackendGithubRepo}:ref:refs/heads/main'
+                  - !If
+                    - HasBackendIds
+                    - !Sub
+                      - 'repo:${Owner}@${GithubOwnerId}/${Repo}@${BackendGithubRepoId}:ref:refs/heads/main'
+                      - Owner: !Select [0, !Split ['/', !Ref BackendGithubRepo]]
+                        Repo: !Select [1, !Split ['/', !Ref BackendGithubRepo]]
+                    - !Ref AWS::NoValue
   PublishAccess:
     Type: AWS::IAM::ManagedPolicy
     Properties:
@@ -161,7 +192,15 @@ Resources:
             Condition:
               StringEquals:
                 'token.actions.githubusercontent.com:aud': sts.amazonaws.com
-                'token.actions.githubusercontent.com:sub': !Sub repo:${BackendGithubRepo}:environment:production
+                'token.actions.githubusercontent.com:sub':
+                  - !Sub 'repo:${BackendGithubRepo}:environment:production'
+                  - !If
+                    - HasBackendIds
+                    - !Sub
+                      - 'repo:${Owner}@${GithubOwnerId}/${Repo}@${BackendGithubRepoId}:environment:production'
+                      - Owner: !Select [0, !Split ['/', !Ref BackendGithubRepo]]
+                        Repo: !Select [1, !Split ['/', !Ref BackendGithubRepo]]
+                    - !Ref AWS::NoValue
       Policies:
         - PolicyName: DeployToHmsHost
           PolicyDocument:

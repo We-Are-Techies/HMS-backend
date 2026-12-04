@@ -8,7 +8,7 @@ Start with a Free Tier-eligible `t3.micro`, subject to the account's offer, avai
 
 One server is a single point of failure. A micro instance has limited memory. Monitor memory, swap, disk, CPU credits, and latency under a realistic workload. Keep at least the previous working image pair in ECR and schedule MongoDB image updates so the pinned digest receives security fixes. Keep encrypted backups off the host and verify a restore before storing patient records. The database volume is on the EC2 root disk and deleting or replacing the instance can delete that disk.
 
-The security group accepts public IPv4 HTTPS on port 443. SSH, plain HTTP, and the MongoDB port are closed. Existing patient lookup endpoints return patient details without authentication. Use synthetic data until those endpoints require appropriate authorization and their response fields have been reviewed.
+The security group accepts public IPv4 HTTP on port 80. SSH and the MongoDB port are closed. HTTP does not encrypt traffic, so use this endpoint for synthetic-data demos only. Existing patient lookup endpoints return patient details without authentication. Use synthetic data until those endpoints require appropriate authorization and their response fields have been reviewed.
 
 ## Provision AWS resources
 
@@ -24,22 +24,16 @@ The security group accepts public IPv4 HTTPS on port 443. SSH, plain HTTP, and t
        FrontendGithubRepo="$FRONTEND_GITHUB_REPO" BackendGithubRepo="$BACKEND_GITHUB_REPO"
    ```
 
-4. Point the production DNS name at the stack's `PublicIp`. A stop/start can change this address. Update DNS after a change or explicitly allocate a stable address and account for its cost.
+4. Copy the stack's `PublicIp` output. If the instance is stopped and started, confirm the address again.
 5. Check that the host appears online in Systems Manager before dispatching a deployment.
+
+For an existing HTTPS stack, update it with this template and preview the change set. The security group should switch to port 80 without replacing the EC2 instance. For GitHub repositories using immutable OIDC subjects, set the optional owner and repository IDs in the same update. For the We-Are-Techies repositories, use `GithubOwnerId=359762344`, `FrontendGithubRepoId=1465443115`, and `BackendGithubRepoId=1465490844`. The trust policies continue to require the exact repository and the existing branch or environment.
 
 ## Configure Parameter Store
 
-In the same region, create three **Standard SecureString** parameters using the default `aws/ssm` key. Use the `ParameterPrefix` stack output as their prefix.
+In the same region, create one **Standard SecureString** named `<ParameterPrefix>/config` using the default `aws/ssm` key. Use the `ParameterPrefix` stack output verbatim.
 
-| Suffix | Value |
-| --- | --- |
-| `/config` | A JSON object with the keys below |
-| `/tls-fullchain` | Publicly trusted PEM certificate and intermediate chain for the DNS name |
-| `/tls-key` | Matching PEM private key |
-
-The JSON keys are `DOMAIN`, `JWT_SECRET`, `MONGO_ROOT_PASSWORD`, `MONGO_APP_PASSWORD`, `ADMIN_DEFAULT_EMAIL`, `ADMIN_DEFAULT_PASSWORD`, and `ADMIN_DEFAULT_NAME`. Use only the hostname in `DOMAIN`, no scheme or path. Generate three different secrets using `openssl rand -hex 32` for JWT, Mongo root, and Mongo application credentials. Use a unique admin password with at least 16 characters.
-
-Use a certificate issued through DNS validation so port 80 can stay closed. Each Standard parameter must fit within 4 KiB. Renew the certificate before expiry, update the two TLS parameters, and redeploy the same digest pair to load it. Keep production secret values out of Git and GitHub variables. EC2 reads them with its instance role and materializes root-only files on the encrypted disk.
+The JSON keys are `JWT_SECRET`, `MONGO_ROOT_PASSWORD`, `MONGO_APP_PASSWORD`, `ADMIN_DEFAULT_EMAIL`, `ADMIN_DEFAULT_PASSWORD`, and `ADMIN_DEFAULT_NAME`. Generate three distinct values with `openssl rand -hex 32` for the JWT and MongoDB credentials. Choose a disposable admin password with at least 16 characters. Keep these values out of Git and GitHub variables.
 
 The application seeds the first admin only when the admin collection is empty. MongoDB initialization variables apply to a new volume. To rotate database credentials, update the database users and the parameters in a coordinated maintenance window. Merely changing a Parameter Store value does not rotate an existing database user.
 
@@ -61,6 +55,6 @@ Create the backend GitHub environment named `production`. Allow deployments from
 
 After merging the workflows and Dockerfiles into both `main` branches, run each CI workflow if an initial image has not been published. Each workflow runs `npm ci`, lint, and the app build. Successful main builds publish immutable ECR images. There is no test suite step. Use the digest from each summary as the inputs to **Deploy HMS to EC2** in the backend repository. Review ECR scan findings before selecting a production release.
 
-The workflow sends the versioned Ansible playbook to the instance over Systems Manager Run Command. Ansible configures Docker, pulls the two selected images, starts the services, and checks HTTPS through Nginx. It does not print parameter values. Verify the homepage, admin login, registration, and record retrieval over HTTPS with synthetic data first.
+The workflow sends the versioned Ansible playbook to the instance over Systems Manager Run Command. Ansible configures Docker, pulls the two selected images, starts the services, and checks HTTP through Nginx. It does not print parameter values. Verify the homepage, admin login, registration, and record retrieval at `http://<PublicIp>` using synthetic data.
 
 To roll back, dispatch the workflow with the previous pair of digests. The MongoDB volume stays in place. Check data compatibility before rolling back across a release that modified existing documents.
