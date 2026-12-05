@@ -5,7 +5,6 @@ import { vi } from 'vitest';
 import type { PatientRegistration } from './entities/patient-registration.entity.js';
 import type { PatientIdCounter } from './entities/patient-id-counter.entity.js';
 import type { User } from './entities/user.entity.js';
-import type { UserRecord } from './entities/user-record.entity.js';
 import { UsersService } from './users.service.js';
 import { PatientRegistrationsService } from './patient-registrations.service.js';
 import type { RegistrationEventsService } from '../admin/registration-events.service.js';
@@ -17,7 +16,6 @@ describe('PatientRegistrationsService & UsersService', () => {
   function setupMocks(initialUsers: User[] = [], initialRegistrations: PatientRegistration[] = []) {
     const users = [...initialUsers];
     const registrations = [...initialRegistrations];
-    const userRecords: UserRecord[] = [];
     let counterValue = 0;
 
     const findOneAndUpdate = vi.fn(async () => {
@@ -76,27 +74,16 @@ describe('PatientRegistrationsService & UsersService', () => {
       }),
     } as unknown as MongoRepository<PatientRegistration>;
 
-    const userRecordRepo = {
-      find: vi.fn(async ({ where }: { where: Record<string, any> }) => {
-        return userRecords.filter((rec) => matchesWhere(rec, where)).reverse();
-      }),
-      create: vi.fn((data: Partial<UserRecord>) => ({ ...data }) as UserRecord),
-      save: vi.fn(async (rec: UserRecord) => {
-        userRecords.push(rec);
-        return rec;
-      }),
-    } as unknown as MongoRepository<UserRecord>;
-
     const emitRegistration = vi.fn();
     const eventsService = { emitRegistration } as unknown as RegistrationEventsService;
 
-    const usersService = new UsersService(userRepo, counterRepo, registrationRepo, userRecordRepo);
+    const usersService = new UsersService(userRepo, counterRepo, registrationRepo);
     const service = new PatientRegistrationsService(registrationRepo, usersService, eventsService);
 
-    return { users, registrations, userRecords, usersService, service, findOneAndUpdate, emitRegistration };
+    return { users, registrations, usersService, service, findOneAndUpdate, emitRegistration };
   }
 
-  it('creates sequential VARM000001, VARM000002 User IDs and links PatientRegistration via userId ObjectId', async () => {
+  it('creates sequential VARM000001, VARM000002 patient IDs and links patient_details via userId ObjectId', async () => {
     const { users, registrations, service, emitRegistration } = setupMocks();
 
     const savedFirst = await service.create({
@@ -134,7 +121,7 @@ describe('PatientRegistrationsService & UsersService', () => {
     expect(emitRegistration).toHaveBeenCalledWith(savedFirst, false);
   });
 
-  it('prevents duplicate User creation when the mobile number already exists unless explicitly linked', async () => {
+  it('prevents duplicate patient creation when the mobile number already exists unless explicitly linked', async () => {
     const existingUserId = new ObjectId();
     const { users, registrations, service } = setupMocks([
       {
@@ -163,7 +150,7 @@ describe('PatientRegistrationsService & UsersService', () => {
     expect(registrations).toHaveLength(0);
   });
 
-  it('links a new clinical registration to an existing User without creating duplicate users', async () => {
+  it('links a new clinical registration to an existing patient without creating duplicate records', async () => {
     const existingUserId = new ObjectId();
     const { users, registrations, service, findOneAndUpdate } = setupMocks([
       {
@@ -248,15 +235,15 @@ describe('PatientRegistrationsService & UsersService', () => {
     expect(byId[0].patientIdentity.name).toBe('Karthik M');
   });
 
-  it('archives old user data into user_record with unique recordId across multiple updates for the same userId', async () => {
+  it('inserts a new patient_details record without overwriting existing records on update', async () => {
     const existingUserId = new ObjectId();
-    const firstRegId = new ObjectId();
-    const { userRecords, usersService, service } = setupMocks(
+    const originalRegId = new ObjectId();
+    const { registrations, service } = setupMocks(
       [
         {
           _id: existingUserId,
-          name: 'Deepa K',
-          age: 30,
+          name: 'Meena R',
+          age: 40,
           phone,
           patientId: firstPatientId,
           createdAt: new Date(),
@@ -265,19 +252,18 @@ describe('PatientRegistrationsService & UsersService', () => {
       ],
       [
         {
-          _id: firstRegId,
+          _id: originalRegId,
           userId: existingUserId,
           patientId: firstPatientId,
           clinicName: 'Varma Nursing Home',
           patientIdentity: {
-            name: 'Deepa K',
-            title: 'Ms',
-            age: 30,
+            name: 'Meena R',
+            age: 40,
             gender: 'Female',
             phone,
           },
-          bodyMeasurements: { height: 160, weight: 55 },
-          bloodPressureVitals: { systolic: 115, diastolic: 75 },
+          bodyMeasurements: { height: 158, weight: 60 },
+          bloodPressureVitals: { systolic: 118, diastolic: 76 },
           registrationTimestamp: { date: '2026-12-01', time: '09:00:00' },
           createdAt: new Date(),
           updatedAt: new Date(),
@@ -285,77 +271,18 @@ describe('PatientRegistrationsService & UsersService', () => {
       ],
     );
 
-    // Update 1: age and weight changed
-    await service.create(
-      {
-        userId: existingUserId.toHexString(),
-        clinicName: 'Varma Nursing Home',
-        patientIdentity: {
-          name: 'Deepa K',
-          title: 'Ms',
-          age: 31,
-          gender: 'Female',
-          phone,
-        },
-        bodyMeasurements: { height: 160, weight: 58 },
-        bloodPressureVitals: { systolic: 115, diastolic: 75 },
-      },
-      firstPatientId,
-    );
+    const newlyInserted = await service.update(originalRegId.toHexString(), {
+      bodyMeasurements: { weight: 63 },
+      bloodPressureVitals: { systolic: 124 },
+    });
 
-    // Update 2: name and systolic changed
-    await service.create(
-      {
-        userId: existingUserId.toHexString(),
-        clinicName: 'Varma Nursing Home',
-        patientIdentity: {
-          name: 'Deepa Krishnan',
-          title: 'Mrs',
-          age: 31,
-          gender: 'Female',
-          phone,
-        },
-        bodyMeasurements: { height: 160, weight: 58 },
-        bloodPressureVitals: { systolic: 122, diastolic: 75 },
-      },
-      firstPatientId,
-    );
-
-    // No-op visit: identical values -> should NOT add an empty-change user_record
-    await service.create(
-      {
-        userId: existingUserId.toHexString(),
-        clinicName: 'Varma Nursing Home',
-        patientIdentity: {
-          name: 'Deepa Krishnan',
-          title: 'Mrs',
-          age: 31,
-          gender: 'Female',
-          phone,
-        },
-        bodyMeasurements: { height: 160, weight: 58 },
-        bloodPressureVitals: { systolic: 122, diastolic: 75 },
-      },
-      firstPatientId,
-    );
-
-    expect(userRecords).toHaveLength(2);
-    expect(userRecords[0].userId.equals(existingUserId)).toBe(true);
-    expect(userRecords[1].userId.equals(existingUserId)).toBe(true);
-    expect(userRecords[0].recordId).not.toBe(userRecords[1].recordId);
-
-    // First archived record holds original old data
-    expect(userRecords[0].changedFields).toEqual(['age', 'weight']);
-    expect(userRecords[0].oldData.age).toBe(30);
-    expect(userRecords[0].oldData.bodyMeasurements?.weight).toBe(55);
-
-    // Second archived record holds state before second change
-    expect(userRecords[1].changedFields).toEqual(['name', 'title', 'systolic']);
-    expect(userRecords[1].oldData.name).toBe('Deepa K');
-    expect(userRecords[1].oldData.age).toBe(31);
-    expect(userRecords[1].oldData.bloodPressureVitals?.systolic).toBe(115);
-
-    const fetched = await usersService.getUserRecords(existingUserId.toHexString());
-    expect(fetched).toHaveLength(2);
+    expect(registrations).toHaveLength(2);
+    expect(newlyInserted._id.equals(originalRegId)).toBe(false);
+    expect(registrations[0].bodyMeasurements.weight).toBe(60);
+    expect(registrations[0].bloodPressureVitals.systolic).toBe(118);
+    expect(newlyInserted.bodyMeasurements.weight).toBe(63);
+    expect(newlyInserted.bodyMeasurements.height).toBe(158);
+    expect(newlyInserted.bloodPressureVitals.systolic).toBe(124);
+    expect(newlyInserted.bloodPressureVitals.diastolic).toBe(76);
   });
 });

@@ -56,7 +56,7 @@ export class RegistrationTimestamp {
   time: string;
 }
 
-@Entity('patient_registrations')
+@Entity('patient_details')
 export class PatientRegistration {
   @ObjectIdColumn()
   _id: ObjectId;

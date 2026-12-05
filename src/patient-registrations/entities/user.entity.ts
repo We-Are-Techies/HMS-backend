@@ -7,7 +7,7 @@ import {
 } from 'typeorm';
 import { ObjectId } from 'mongodb';
 
-@Entity('users')
+@Entity('patient')
 export class User {
   @ObjectIdColumn()
   _id: ObjectId;

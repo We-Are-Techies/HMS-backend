@@ -7,7 +7,7 @@ import {
 } from 'typeorm';
 import { ObjectId } from 'mongodb';
 
-@Entity('admins')
+@Entity('users')
 export class Admin {
   @ObjectIdColumn()
   _id: ObjectId;

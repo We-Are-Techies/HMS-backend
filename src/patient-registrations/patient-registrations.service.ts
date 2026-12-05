@@ -83,26 +83,6 @@ export class PatientRegistrationsService {
         }
       }
 
-      const previousRegistration =
-        await this.usersService.getLatestRegistrationForUser(user);
-      await this.usersService.archiveUserChangeIfModified({
-        user,
-        previousRegistration,
-        incoming: {
-          name: createDto.patientIdentity.name,
-          age: createDto.patientIdentity.age,
-          phone: normalizedPhone,
-          title: createDto.patientIdentity.title,
-          ageMonths: createDto.patientIdentity.ageMonths,
-          gender: createDto.patientIdentity.gender,
-          clinicName: createDto.clinicName ?? 'Varma Nursing Home',
-          height: createDto.bodyMeasurements?.height,
-          weight: createDto.bodyMeasurements?.weight,
-          systolic: createDto.bloodPressureVitals?.systolic,
-          diastolic: createDto.bloodPressureVitals?.diastolic,
-        },
-      });
-
       user = await this.usersService.syncUserBasics(user, {
         name: createDto.patientIdentity.name,
         age: createDto.patientIdentity.age,
@@ -112,26 +92,6 @@ export class PatientRegistrationsService {
       const existingByPhone = await this.usersService.findByPhone(normalizedPhone);
       if (existingByPhone) {
         if (createDto.useExistingUser) {
-          const previousRegistration =
-            await this.usersService.getLatestRegistrationForUser(existingByPhone);
-          await this.usersService.archiveUserChangeIfModified({
-            user: existingByPhone,
-            previousRegistration,
-            incoming: {
-              name: createDto.patientIdentity.name,
-              age: createDto.patientIdentity.age,
-              phone: normalizedPhone,
-              title: createDto.patientIdentity.title,
-              ageMonths: createDto.patientIdentity.ageMonths,
-              gender: createDto.patientIdentity.gender,
-              clinicName: createDto.clinicName ?? 'Varma Nursing Home',
-              height: createDto.bodyMeasurements?.height,
-              weight: createDto.bodyMeasurements?.weight,
-              systolic: createDto.bloodPressureVitals?.systolic,
-              diastolic: createDto.bloodPressureVitals?.diastolic,
-            },
-          });
-
           user = await this.usersService.syncUserBasics(existingByPhone, {
             name: createDto.patientIdentity.name,
             age: createDto.patientIdentity.age,
@@ -270,8 +230,10 @@ export class PatientRegistrationsService {
     id: string,
     updateDto: UpdatePatientRegistrationDto,
   ): Promise<PatientRegistration> {
-    const registration = await this.findOne(id);
-    const userRef = registration.userId?.toHexString() ?? (registration.patientId != null ? String(registration.patientId) : undefined);
+    const existingRecord = await this.findOne(id);
+    const userRef =
+      existingRecord.userId?.toHexString() ??
+      (existingRecord.patientId != null ? String(existingRecord.patientId) : undefined);
     const existingUser = userRef ? await this.usersService.findByIdOrPatientId(userRef) : null;
 
     let normalizedPhone: string | undefined;
@@ -289,24 +251,6 @@ export class PatientRegistrationsService {
     }
 
     if (existingUser) {
-      await this.usersService.archiveUserChangeIfModified({
-        user: existingUser,
-        previousRegistration: registration,
-        incoming: {
-          name: updateDto.patientIdentity?.name,
-          age: updateDto.patientIdentity?.age,
-          phone: normalizedPhone,
-          title: updateDto.patientIdentity?.title,
-          ageMonths: updateDto.patientIdentity?.ageMonths,
-          gender: updateDto.patientIdentity?.gender,
-          clinicName: updateDto.clinicName,
-          height: updateDto.bodyMeasurements?.height,
-          weight: updateDto.bodyMeasurements?.weight,
-          systolic: updateDto.bloodPressureVitals?.systolic,
-          diastolic: updateDto.bloodPressureVitals?.diastolic,
-        },
-      });
-
       await this.usersService.syncUserBasics(existingUser, {
         name: updateDto.patientIdentity?.name,
         age: updateDto.patientIdentity?.age,
@@ -314,29 +258,44 @@ export class PatientRegistrationsService {
       });
     }
 
-    if (updateDto.patientIdentity) {
-      Object.assign(registration.patientIdentity, updateDto.patientIdentity);
-    }
+    // Never overwrite existing patient_details record; insert a new record preserving old history
+    const now = new Date();
+    const newRecord = this.registrationRepo.create({
+      _id: new ObjectId(),
+      userId: existingUser?._id ?? existingRecord.userId,
+      patientId: existingUser?.patientId ?? existingRecord.patientId,
+      clinicName: updateDto.clinicName ?? existingRecord.clinicName ?? 'Varma Nursing Home',
+      language: updateDto.language ?? existingRecord.language ?? 'en',
+      patientIdentity: {
+        name: updateDto.patientIdentity?.name ?? existingRecord.patientIdentity.name,
+        title: updateDto.patientIdentity?.title ?? existingRecord.patientIdentity.title,
+        age: updateDto.patientIdentity?.age ?? existingRecord.patientIdentity.age,
+        ageMonths: updateDto.patientIdentity?.ageMonths ?? existingRecord.patientIdentity.ageMonths,
+        gender: updateDto.patientIdentity?.gender ?? existingRecord.patientIdentity.gender,
+        phone: updateDto.patientIdentity?.phone ?? existingRecord.patientIdentity.phone,
+      },
+      bodyMeasurements: {
+        height: updateDto.bodyMeasurements?.height ?? existingRecord.bodyMeasurements?.height,
+        weight: updateDto.bodyMeasurements?.weight ?? existingRecord.bodyMeasurements?.weight,
+      },
+      bloodPressureVitals: {
+        systolic:
+          updateDto.bloodPressureVitals?.systolic ?? existingRecord.bloodPressureVitals?.systolic,
+        diastolic:
+          updateDto.bloodPressureVitals?.diastolic ?? existingRecord.bloodPressureVitals?.diastolic,
+      },
+      registrationTimestamp: {
+        date: now.toISOString().slice(0, 10),
+        time: now.toTimeString().slice(0, 8),
+      },
+    });
 
-    if (updateDto.clinicName !== undefined) registration.clinicName = updateDto.clinicName;
-    if (updateDto.language !== undefined) registration.language = updateDto.language;
-
-    if (updateDto.bodyMeasurements) {
-      registration.bodyMeasurements ??= {};
-      Object.assign(registration.bodyMeasurements, updateDto.bodyMeasurements);
-    }
-
-    if (updateDto.bloodPressureVitals) {
-      registration.bloodPressureVitals ??= {};
-      Object.assign(
-        registration.bloodPressureVitals,
-        updateDto.bloodPressureVitals,
-      );
-    }
-
-    const updated = await this.registrationRepo.save(registration);
-    this.logger.log(`Patient registration with ID ${id} updated successfully`);
-    return updated;
+    const inserted = await this.registrationRepo.save(newRecord);
+    this.registrationEventsService?.emitRegistration(inserted, true);
+    this.logger.log(
+      `Inserted new patient_details record ${inserted._id.toHexString()} from existing record ${id} (existing record preserved)`,
+    );
+    return inserted;
   }
 
   async remove(
