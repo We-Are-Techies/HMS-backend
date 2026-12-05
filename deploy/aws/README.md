@@ -1,6 +1,6 @@
 # HMS on one EC2 instance
 
-This setup runs Nginx, NestJS, and MongoDB as three containers on Amazon Linux 2023. GitHub builds the images so the EC2 host does not compile either app. Production deployment is a separate, manually dispatched workflow that takes the two image digests from the build summaries.
+This setup runs Nginx, NestJS, and MongoDB as three containers on Amazon Linux 2023. GitHub builds the images so the EC2 host does not compile either app. Successful image publishes after pushes to main trigger the backend deployment automatically. Manual deployment remains available for an explicit pair of image digests.
 
 ## Cost and access
 
@@ -53,7 +53,9 @@ The application seeds the first admin only when the admin collection is empty. M
 
 Create the backend GitHub environment named `production`. Allow deployments from `main` only and require a reviewer if your GitHub plan supports it. Protect both `main` branches and require the CI check before merging. The production role can run shell commands on the target host, so limit who can edit or dispatch the production workflow.
 
-After merging the workflows and Dockerfiles into both `main` branches, run each CI workflow if an initial image has not been published. Each workflow runs `npm ci`, lint, and the app build. Successful main builds publish immutable ECR images. There is no test suite step. Use the digest from each summary as the inputs to **Deploy HMS to EC2** in the backend repository. Review ECR scan findings before selecting a production release.
+After merging the workflows and Dockerfiles into both `main` branches, run each CI workflow if an initial image has not been published. Each workflow runs `npm ci`, lint, and the app build. Successful main builds publish immutable ECR images. There is no test suite step. Add the frontend Actions secret `HMS_BACKEND_DISPATCH_TOKEN` using an expiring, fine-grained GitHub token scoped to the backend repository with **Contents: Read and write**. The frontend publish job uses it to send a repository dispatch. The backend uses its own successful main CI run as a trigger. Apply the updated CloudFormation template to grant the deploy role read access to image metadata in its two ECR repositories. Preview the change set and verify it does not replace EC2.
+
+Automatic deployments use the latest published commit image from each ECR repository at deploy time. Build and publish both images at least once. The deploy job logs the resolved image pair and serializes releases. Existing GitHub `production` environment approval rules still apply. To select exact digests for a manual release or rollback, use **Deploy HMS to EC2 → Run workflow** and paste the two digests from the publish summaries.
 
 The workflow sends the versioned Ansible playbook to the instance over Systems Manager Run Command. Ansible configures Docker, pulls the two selected images, starts the services, and checks HTTP through Nginx. It does not print parameter values. Verify the homepage, admin login, registration, and record retrieval at `http://<PublicIp>` using synthetic data.
 
