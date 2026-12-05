@@ -153,6 +153,20 @@
       block:
         - name: Pull the selected images
           ansible.builtin.command: "{{ compose_command }} pull"
+        - name: Verify the selected backend image includes the migration data source
+          ansible.builtin.command: >-
+            {{ compose_command }} run --rm --no-deps -T backend
+            test -f dist/database/data-source.js
+          changed_when: false
+        - name: Start MongoDB and wait for authentication to work
+          ansible.builtin.command: "{{ compose_command }} up -d --wait --wait-timeout 240 mongo"
+        - name: Stop the previous backend before changing collections
+          ansible.builtin.command: "{{ compose_command }} stop backend"
+        - name: Run pending MongoDB migrations with the selected backend image
+          ansible.builtin.command: >-
+            {{ compose_command }} run --rm --no-deps -T backend
+            node ./node_modules/typeorm/cli.js migration:run
+            --dataSource dist/database/data-source.js --transaction none
         - name: Start the release
           ansible.builtin.command: "{{ compose_command }} up -d --wait --wait-timeout 240"
         - name: Reload the frontend configuration

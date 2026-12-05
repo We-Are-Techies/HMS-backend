@@ -33,7 +33,7 @@ import { mongoMigrations } from './database/migrations/index.js';
         migrations: mongoMigrations,
         migrationsTableName: 'migrations',
         migrationsRun: configService.get<string>('TYPEORM_MIGRATIONS_RUN', 'true') !== 'false',
-        synchronize: configService.get<string>('TYPEORM_SYNCHRONIZE', 'false') === 'true',
+        synchronize: false,
         autoLoadEntities: true,
       }),
     }),

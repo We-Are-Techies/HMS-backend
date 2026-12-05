@@ -59,4 +59,8 @@ Automatic deployments use the latest published commit image from each ECR reposi
 
 The workflow sends the versioned Ansible playbook to the instance over Systems Manager Run Command. Ansible configures Docker, pulls the two selected images, starts the services, and checks HTTP through Nginx. It does not print parameter values. Verify the homepage, admin login, registration, and record retrieval at `http://<PublicIp>` using synthetic data.
 
-To roll back, dispatch the workflow with the previous pair of digests. The MongoDB volume stays in place. Check data compatibility before rolling back across a release that modified existing documents.
+### Database migrations
+
+TypeORM schema synchronization is disabled. In the EC2 stack, startup migrations are also disabled. Ansible checks that the selected backend image includes the compiled migration data source, waits for MongoDB to be healthy, stops the current backend, then runs pending migrations in a disposable container using the selected image. The backend starts only after migrations succeed. Expect a brief API interruption while it is stopped.
+
+Take a verified backup before deploying releases with destructive migrations. A failed migration leaves the backend stopped and can leave partial changes in MongoDB. Inspect the migration output and verify the database before retrying or restoring. A rollback needs a compatible previous image pair and does not revert database changes. The selected backend image must include the compiled migration data source.
