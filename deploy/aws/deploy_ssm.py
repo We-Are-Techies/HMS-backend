@@ -23,6 +23,17 @@ def require(name, pattern):
     return value
 
 
+def latest_digest(repository):
+    images = json.loads(aws("ecr", "describe-images", "--repository-name", repository))["imageDetails"]
+    tagged = [
+        image for image in images
+        if any(re.fullmatch(r"[a-f0-9]{40}", tag) for tag in image.get("imageTags", []))
+    ]
+    if not tagged:
+        raise SystemExit(f"No published commit image found in {repository}")
+    return max(tagged, key=lambda image: image["imagePushedAt"])["imageDigest"]
+
+
 def main():
     region = require("AWS_REGION", r"[a-z]{2}(?:-[a-z]+)+-\d")
     instance = require("INSTANCE_ID", r"i-[a-f0-9]{17}")
@@ -30,10 +41,15 @@ def main():
     account = json.loads(aws("sts", "get-caller-identity"))["Account"]
     registry = f"{account}.dkr.ecr.{region}.amazonaws.com"
     release = {"aws_region": region, "registry": registry, "parameter_prefix": prefix}
+    release_mode = require("RELEASE_MODE", r"manual|automatic")
     for app in ("frontend", "backend"):
         repository = require(f"{app.upper()}_REPOSITORY", r"[a-z0-9][a-z0-9._/-]+")
-        digest = require(f"{app.upper()}_DIGEST", r"sha256:[a-f0-9]{64}")
+        if release_mode == "automatic":
+            digest = latest_digest(repository)
+        else:
+            digest = require(f"{app.upper()}_DIGEST", r"sha256:[a-f0-9]{64}")
         release[f"{app}_image"] = f"{registry}/{repository}@{digest}"
+        print(f"Selected {app} image {release[f'{app}_image']}", flush=True)
 
     commands = [
         "set -eu",

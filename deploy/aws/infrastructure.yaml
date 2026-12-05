@@ -212,6 +212,9 @@ Resources:
                   - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}::document/AWS-RunShellScript
                   - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${Host}
               - Effect: Allow
+                Action: ecr:DescribeImages
+                Resource: [!GetAtt FrontendRegistry.Arn, !GetAtt BackendRegistry.Arn]
+              - Effect: Allow
                 Action: ssm:GetCommandInvocation
                 Resource: '*'
 Outputs:
