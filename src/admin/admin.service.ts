@@ -66,6 +66,11 @@ export class AdminService implements OnApplicationBootstrap {
           `Initial admin account created successfully (${defaultEmail})`,
         );
       } else {
+        if (existingAdmin.password && !/^\$2[aby]\$\d{2}\$/.test(existingAdmin.password)) {
+          existingAdmin.password = await bcrypt.hash(existingAdmin.password, 10);
+          await this.adminRepo.save(existingAdmin);
+          this.logger.log('Migrated admin password to bcrypt hash in users collection.');
+        }
         this.logger.log('Admin account verified in MongoDB database.');
       }
     } catch (err: any) {
