@@ -156,8 +156,9 @@ export class UsersService implements OnModuleInit {
     const normalized = normalizePhone(trimmed);
     if (!/^\d{7,15}$/.test(normalized)) return [];
 
+    const phoneVariants = [normalized, `91${normalized}`, `+91${normalized}`];
     const users = await this.userRepo.find({
-      where: { phone: normalized } as any,
+      where: { $or: phoneVariants.map((candidate) => ({ phone: candidate })) } as any,
       order: { createdAt: 'ASC', _id: 'ASC' },
     });
     if (users.length > 0) return users;
