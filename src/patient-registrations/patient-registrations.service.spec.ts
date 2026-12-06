@@ -183,6 +183,10 @@ describe('PatientRegistrationsService & UsersService', () => {
     const phoneResult = await usersService.checkPhone(phone);
     expect(phoneResult.exists).toBe(true);
     expect(phoneResult.matches).toHaveLength(2);
+
+    const lookupMatches = await service.lookup(phone);
+    expect(lookupMatches).toHaveLength(2);
+    expect(lookupMatches.map((m) => m.patientId)).toEqual(['YHS00001', 'YHS00002']);
   });
 
   it('links a new clinical registration to an existing patient without creating duplicate records', async () => {
