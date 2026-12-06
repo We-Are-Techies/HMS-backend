@@ -18,11 +18,11 @@ export class User {
   @Column()
   age: number;
 
-  @Column({ unique: true })
+  @Column()
   phone: string;
 
   @Column({ unique: true })
-  patientId: number | string;
+  patientId: string;
 
   @CreateDateColumn({ type: 'timestamp' })
   createdAt: Date;

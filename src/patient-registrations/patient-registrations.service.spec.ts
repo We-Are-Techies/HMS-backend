@@ -11,12 +11,12 @@ import type { RegistrationEventsService } from '../admin/registration-events.ser
 
 describe('PatientRegistrationsService & UsersService', () => {
   const phone = '9876543210';
-  const firstPatientId = 'VARM000001';
+  const firstPatientId = 'YHS00001';
 
   function setupMocks(initialUsers: User[] = [], initialRegistrations: PatientRegistration[] = []) {
     const users = [...initialUsers];
     const registrations = [...initialRegistrations];
-    let counterValue = 0;
+    let counterValue = initialUsers.length;
 
     const findOneAndUpdate = vi.fn(async () => {
       counterValue += 1;
@@ -44,6 +44,9 @@ describe('PatientRegistrationsService & UsersService', () => {
     };
 
     const userRepo = {
+      find: vi.fn(async ({ where }: { where: Record<string, any> }) => {
+        return users.filter((u) => matchesWhere(u, where));
+      }),
       findOne: vi.fn(async ({ where }: { where: Record<string, any> }) => {
         return users.find((u) => matchesWhere(u, where)) ?? null;
       }),
@@ -83,7 +86,7 @@ describe('PatientRegistrationsService & UsersService', () => {
     return { users, registrations, usersService, service, findOneAndUpdate, emitRegistration };
   }
 
-  it('creates sequential VARM000001, VARM000002 patient IDs and links patient_details via userId ObjectId', async () => {
+  it('creates sequential YHS00001, YHS00002 patient IDs and links patient_details via userId ObjectId', async () => {
     const { users, registrations, service, emitRegistration } = setupMocks();
 
     const savedFirst = await service.create({
@@ -112,12 +115,12 @@ describe('PatientRegistrationsService & UsersService', () => {
 
     expect(users).toHaveLength(2);
     expect(users[0].phone).toBe(phone);
-    expect(users[0].patientId).toBe('VARM000001');
-    expect(users[1].patientId).toBe('VARM000002');
+    expect(users[0].patientId).toBe('YHS00001');
+    expect(users[1].patientId).toBe('YHS00002');
     expect(registrations).toHaveLength(2);
     expect(savedFirst.userId?.equals(users[0]._id)).toBe(true);
-    expect(savedFirst.patientId).toBe('VARM000001');
-    expect(savedSecond.patientId).toBe('VARM000002');
+    expect(savedFirst.patientId).toBe('YHS00001');
+    expect(savedSecond.patientId).toBe('YHS00002');
     expect(emitRegistration).toHaveBeenCalledWith(savedFirst, false);
   });
 
@@ -148,6 +151,38 @@ describe('PatientRegistrationsService & UsersService', () => {
 
     expect(users).toHaveLength(1);
     expect(registrations).toHaveLength(0);
+  });
+
+  it('creates a new patient with a sequential YHS ID on the same mobile number when allowDuplicatePhone is true', async () => {
+    const existingUserId = new ObjectId();
+    const { users, registrations, usersService, service } = setupMocks([
+      {
+        _id: existingUserId,
+        name: 'ABU',
+        age: 22,
+        phone,
+        patientId: firstPatientId,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    ]);
+
+    const secondPatient = await service.create({
+      allowDuplicatePhone: true,
+      patientIdentity: {
+        name: 'FATIMA',
+        age: 20,
+        gender: 'Female',
+        phone,
+      },
+    });
+
+    expect(users).toHaveLength(2);
+    expect(registrations).toHaveLength(1);
+    expect(secondPatient.patientId).toBe('YHS00002');
+    const phoneResult = await usersService.checkPhone(phone);
+    expect(phoneResult.exists).toBe(true);
+    expect(phoneResult.matches).toHaveLength(2);
   });
 
   it('links a new clinical registration to an existing patient without creating duplicate records', async () => {
@@ -230,7 +265,7 @@ describe('PatientRegistrationsService & UsersService', () => {
     expect(byPhone[0].patientId).toBe(firstPatientId);
     expect(byPhone[0].bodyMeasurements).toEqual({ height: 175, weight: 70 });
 
-    const byId = await service.lookup('varm000001');
+    const byId = await service.lookup('yhs00001');
     expect(byId).toHaveLength(1);
     expect(byId[0].patientIdentity.name).toBe('Karthik M');
   });

@@ -4,7 +4,7 @@ import type { PatientRegistration } from '../patient-registrations/entities/pati
 
 export interface RegistrationEventPayload {
   id: string;
-  patientId: number | string;
+  patientId: string;
   name: string;
   title?: string;
   phone?: string;
