@@ -23,7 +23,7 @@ import { RegistrationEventsService } from '../admin/registration-events.service.
 
 export interface PatientMatch {
   userId: string;
-  patientId: number | string;
+  patientId: string;
   patientIdentity: {
     name: string;
     title?: PatientTitle;
@@ -89,22 +89,29 @@ export class PatientRegistrationsService {
         phone: normalizedPhone,
       });
     } else {
-      const existingByPhone = await this.usersService.findByPhone(normalizedPhone);
-      if (existingByPhone) {
+      const existingUsersByPhone = await this.usersService.findAllByPhone(normalizedPhone);
+      if (existingUsersByPhone.length > 0 && !createDto.allowDuplicatePhone) {
+        const primaryExisting = existingUsersByPhone[0];
         if (createDto.useExistingUser) {
-          user = await this.usersService.syncUserBasics(existingByPhone, {
+          user = await this.usersService.syncUserBasics(primaryExisting, {
             name: createDto.patientIdentity.name,
             age: createDto.patientIdentity.age,
             phone: normalizedPhone,
           });
         } else {
-          const latestRegistration =
-            await this.usersService.getLatestRegistrationForUser(existingByPhone);
+          const matches = await Promise.all(
+            existingUsersByPhone.map(async (existingUser) => ({
+              user: this.usersService.toUserSummary(existingUser),
+              latestRegistration:
+                await this.usersService.getLatestRegistrationForUser(existingUser),
+            })),
+          );
           throw new ConflictException({
             message: 'This mobile number is already registered.',
             code: 'MOBILE_ALREADY_REGISTERED',
-            existingUser: this.usersService.toUserSummary(existingByPhone),
-            latestRegistration,
+            existingUser: matches[0].user,
+            latestRegistration: matches[0].latestRegistration,
+            matches,
           });
         }
       } else {
@@ -112,6 +119,7 @@ export class PatientRegistrationsService {
           name: createDto.patientIdentity.name,
           age: createDto.patientIdentity.age,
           phone: normalizedPhone,
+          allowDuplicatePhone: Boolean(createDto.allowDuplicatePhone),
         });
       }
     }

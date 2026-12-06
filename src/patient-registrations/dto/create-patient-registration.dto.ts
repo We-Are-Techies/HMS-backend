@@ -41,6 +41,13 @@ export class CreatePatientRegistrationDto {
   @IsBoolean()
   useExistingUser?: boolean;
 
+  @ApiPropertyOptional({
+    description: 'Explicitly allow creating a new patient profile with an already-registered mobile number',
+  })
+  @ValidateIf((_, value) => value !== undefined)
+  @IsBoolean()
+  allowDuplicatePhone?: boolean;
+
   @ApiProperty({ type: PatientIdentityDto })
   @IsObject()
   @ValidateNested()
@@ -63,7 +70,7 @@ export class CreatePatientRegistrationDto {
 }
 
 export class CreateConsultationDto extends CreatePatientRegistrationDto {
-  @ApiProperty({ example: 'VARM000001' })
+  @ApiProperty({ example: 'YHS00001' })
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
   @Length(1, 64)

@@ -15,18 +15,26 @@ import { PatientIdCounter } from './entities/patient-id-counter.entity.js';
 import { PatientRegistration } from './entities/patient-registration.entity.js';
 import { User } from './entities/user.entity.js';
 
+const YHS_ID_REGEX = /^YHS\d{5,}$/;
+
 export interface UserSummary {
   _id: string;
   name: string;
   age: number;
   phone: string;
-  patientId: number | string;
+  patientId: string;
+}
+
+export interface CheckPhoneMatch {
+  user: UserSummary;
+  latestRegistration?: PatientRegistration | null;
 }
 
 export interface CheckPhoneResult {
   exists: boolean;
   user?: UserSummary;
   latestRegistration?: PatientRegistration | null;
+  matches?: CheckPhoneMatch[];
 }
 
 @Injectable()
@@ -67,7 +75,10 @@ export class UsersService implements OnModuleInit {
 
       let user = await this.userRepo.findOne({ where: { phone: normalized } as any });
       if (!user) {
-        const patientId = reg.patientId ?? (await this.allocatePatientId());
+        const patientId =
+          typeof reg.patientId === 'string' && YHS_ID_REGEX.test(reg.patientId)
+            ? reg.patientId
+            : await this.allocatePatientId();
         user = this.userRepo.create({
           _id: new ObjectId(),
           name: reg.patientIdentity.name,
@@ -79,7 +90,7 @@ export class UsersService implements OnModuleInit {
       }
 
       reg.userId = user._id;
-      if (reg.patientId === undefined) {
+      if (reg.patientId !== user.patientId) {
         reg.patientId = user.patientId;
       }
       await this.registrationRepo.save(reg);
@@ -88,7 +99,7 @@ export class UsersService implements OnModuleInit {
 
   async allocatePatientId(): Promise<string> {
     const counter = await this.patientIdCounter.findOneAndUpdate(
-      { _id: 'varm_patient' },
+      { _id: 'yhs_patient' },
       [{ $set: { lastIssued: { $add: [{ $ifNull: ['$lastIssued', 0] }, 1] } } }],
       { upsert: true, returnDocument: 'after' },
     );
@@ -96,7 +107,7 @@ export class UsersService implements OnModuleInit {
     if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 1) {
       throw new ServiceUnavailableException('Could not allocate a patient ID');
     }
-    return `VARM${String(seq).padStart(6, '0')}`;
+    return `YHS${String(seq).padStart(5, '0')}`;
   }
 
   validatePhone(phone: string): string {
@@ -125,6 +136,7 @@ export class UsersService implements OnModuleInit {
 
     const existingUser = await this.userRepo.findOne({
       where: { phone: normalized } as any,
+      order: { createdAt: 'DESC', _id: 'DESC' },
     });
     if (existingUser) return existingUser;
 
@@ -138,11 +150,30 @@ export class UsersService implements OnModuleInit {
     return this.syncUserFromLegacyRegistration(legacyReg, normalized);
   }
 
+  async findAllByPhone(phone: string): Promise<User[]> {
+    const trimmed = phone.trim();
+    if (!trimmed) return [];
+    const normalized = normalizePhone(trimmed);
+    if (!/^\d{7,15}$/.test(normalized)) return [];
+
+    const users = await this.userRepo.find({
+      where: { phone: normalized } as any,
+      order: { createdAt: 'ASC', _id: 'ASC' },
+    });
+    if (users.length > 0) return users;
+
+    const single = await this.findByPhone(phone);
+    return single ? [single] : [];
+  }
+
   private async syncUserFromLegacyRegistration(
     reg: PatientRegistration,
     normalizedPhone: string,
   ): Promise<User> {
-    const patientId = reg.patientId ?? (await this.allocatePatientId());
+    const patientId =
+      typeof reg.patientId === 'string' && YHS_ID_REGEX.test(reg.patientId)
+        ? reg.patientId
+        : await this.allocatePatientId();
     const user = this.userRepo.create({
       _id: new ObjectId(),
       name: reg.patientIdentity.name,
@@ -162,15 +193,18 @@ export class UsersService implements OnModuleInit {
       return await this.userRepo.save(user);
     } catch (error: any) {
       if (error?.code === 11000) {
-        const existing = await this.userRepo.findOne({
-          where: { phone: user.phone } as any,
-        });
-        if (existing) {
-          throw new ConflictException({
-            message: 'This mobile number is already registered.',
-            code: 'MOBILE_ALREADY_REGISTERED',
-            existingUser: this.toUserSummary(existing),
+        const isPhoneKey = Boolean(error?.keyPattern?.phone);
+        if (isPhoneKey) {
+          const existing = await this.userRepo.findOne({
+            where: { phone: user.phone } as any,
           });
+          if (existing) {
+            throw new ConflictException({
+              message: 'This mobile number is already registered.',
+              code: 'MOBILE_ALREADY_REGISTERED',
+              existingUser: this.toUserSummary(existing),
+            });
+          }
         }
         throw new ConflictException('A user with this Patient ID already exists.');
       }
@@ -244,9 +278,9 @@ export class UsersService implements OnModuleInit {
       matches.set(byId._id.toHexString(), byId);
     }
 
-    const byPhone = await this.findByPhone(trimmed);
-    if (byPhone) {
-      matches.set(byPhone._id.toHexString(), byPhone);
+    const byPhones = await this.findAllByPhone(trimmed);
+    for (const user of byPhones) {
+      matches.set(user._id.toHexString(), user);
     }
 
     return [...matches.values()];
@@ -263,15 +297,22 @@ export class UsersService implements OnModuleInit {
   }
 
   async checkPhone(phone: string): Promise<CheckPhoneResult> {
-    const user = await this.findByPhone(phone);
-    if (!user) {
+    const users = await this.findAllByPhone(phone);
+    if (users.length === 0) {
       return { exists: false };
     }
-    const latestRegistration = await this.getLatestRegistrationForUser(user);
+    const matches = await Promise.all(
+      users.map(async (user) => ({
+        user: this.toUserSummary(user),
+        latestRegistration: await this.getLatestRegistrationForUser(user),
+      })),
+    );
+    const primary = matches[0];
     return {
       exists: true,
-      user: this.toUserSummary(user),
-      latestRegistration,
+      user: primary.user,
+      latestRegistration: primary.latestRegistration,
+      matches,
     };
   }
 
@@ -279,16 +320,19 @@ export class UsersService implements OnModuleInit {
     name: string;
     age: number;
     phone: string;
-    patientId?: number | string;
+    patientId?: string;
+    allowDuplicatePhone?: boolean;
   }): Promise<User> {
     const normalizedPhone = this.validatePhone(input.phone);
-    const existing = await this.findByPhone(normalizedPhone);
-    if (existing) {
-      throw new ConflictException({
-        message: 'This mobile number is already registered.',
-        code: 'MOBILE_ALREADY_REGISTERED',
-        existingUser: this.toUserSummary(existing),
-      });
+    if (!input.allowDuplicatePhone) {
+      const existing = await this.findByPhone(normalizedPhone);
+      if (existing) {
+        throw new ConflictException({
+          message: 'This mobile number is already registered.',
+          code: 'MOBILE_ALREADY_REGISTERED',
+          existingUser: this.toUserSummary(existing),
+        });
+      }
     }
 
     const patientId = input.patientId ?? (await this.allocatePatientId());
