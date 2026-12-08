@@ -37,6 +37,25 @@ export interface PatientMatch {
   clinicName?: string;
 }
 
+const CLINIC_TIMEZONE = process.env.CLINIC_TIMEZONE || 'Asia/Kolkata';
+
+function formatClinicTimestamp(date: Date): { date: string; time: string } {
+  const dateStr = new Intl.DateTimeFormat('en-CA', {
+    timeZone: CLINIC_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
+  const timeStr = new Intl.DateTimeFormat('en-GB', {
+    timeZone: CLINIC_TIMEZONE,
+    hour12: false,
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }).format(date);
+  return { date: dateStr, time: timeStr };
+}
+
 @Injectable()
 export class PatientRegistrationsService {
   private readonly logger = new Logger(PatientRegistrationsService.name);
@@ -126,10 +145,8 @@ export class PatientRegistrationsService {
 
     const id = new ObjectId();
 
-    // Server-side audit timestamp generation (not trusted from client)
-    const now = new Date();
-    const dateStr = now.toISOString().slice(0, 10); // YYYY-MM-DD
-    const timeStr = now.toTimeString().slice(0, 8); // HH:MM:SS
+    // Server-side audit timestamp generation in clinic timezone (not trusted from client)
+    const { date: dateStr, time: timeStr } = formatClinicTimestamp(new Date());
 
     const registration = this.registrationRepo.create({
       _id: id,
@@ -292,10 +309,7 @@ export class PatientRegistrationsService {
         diastolic:
           updateDto.bloodPressureVitals?.diastolic ?? existingRecord.bloodPressureVitals?.diastolic,
       },
-      registrationTimestamp: {
-        date: now.toISOString().slice(0, 10),
-        time: now.toTimeString().slice(0, 8),
-      },
+      registrationTimestamp: formatClinicTimestamp(now),
     });
 
     const inserted = await this.registrationRepo.save(newRecord);
