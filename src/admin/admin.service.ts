@@ -239,7 +239,12 @@ export class AdminService implements OnApplicationBootstrap {
    * Retrieve aggregated dashboard statistics from MongoDB.
    */
   async getDashboardStats() {
-    const todayStr = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
+    const todayStr = new Intl.DateTimeFormat('en-CA', {
+      timeZone: process.env.CLINIC_TIMEZONE || 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date()); // YYYY-MM-DD
 
     const allPatients = await this.patientRepo.find({
       order: { createdAt: 'DESC' },
