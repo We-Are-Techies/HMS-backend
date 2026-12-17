@@ -11,7 +11,7 @@ export class LoginAdminDto {
   email: string;
 
   @ApiProperty({
-    format: 'password',
+    example: 'Admin@Varma2026',
     description: 'Admin account password',
     minLength: 6,
   })
