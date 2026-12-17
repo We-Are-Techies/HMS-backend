@@ -5,12 +5,10 @@ import {
   BadRequestException,
   ConflictException,
   Logger,
-  OnApplicationBootstrap,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
-import { ConfigService } from '@nestjs/config';
 import { ObjectId } from 'mongodb';
 import bcrypt from 'bcrypt';
 import type { Response } from 'express';
@@ -21,7 +19,7 @@ import { UpdateAdminProfileDto } from './dto/admin-profile.dto.js';
 import { AdminQueryPatientsDto } from './dto/admin-query-patients.dto.js';
 
 @Injectable()
-export class AdminService implements OnApplicationBootstrap {
+export class AdminService {
   private readonly logger = new Logger(AdminService.name);
 
   constructor(
@@ -30,55 +28,7 @@ export class AdminService implements OnApplicationBootstrap {
     @InjectRepository(PatientRegistration)
     private readonly patientRepo: Repository<PatientRegistration>,
     private readonly jwtService: JwtService,
-    private readonly configService: ConfigService,
   ) { }
-
-  /**
-   * Automatically seed initial admin user if none exists in MongoDB.
-   */
-  async onApplicationBootstrap() {
-    try {
-      const existingAdmin = await this.adminRepo.findOne({ where: {} as any });
-      if (!existingAdmin) {
-        const defaultEmail = this.configService
-          .get<string>('ADMIN_DEFAULT_EMAIL', 'admin@varmanursinghome.com')
-          .toLowerCase();
-        const defaultPassword = this.configService.get<string>(
-          'ADMIN_DEFAULT_PASSWORD',
-          'Admin@Varma2026',
-        );
-        const defaultName = this.configService.get<string>(
-          'ADMIN_DEFAULT_NAME',
-          'Varma Admin',
-        );
-
-        const hashedPassword = await bcrypt.hash(defaultPassword, 10);
-        const admin = this.adminRepo.create({
-          name: defaultName,
-          email: defaultEmail,
-          password: hashedPassword,
-          role: 'admin',
-          clinicName: 'Varma Nursing Home',
-        });
-
-        await this.adminRepo.save(admin);
-        this.logger.log(
-          `Initial admin account created successfully (${defaultEmail})`,
-        );
-      } else {
-        if (existingAdmin.password && !/^\$2[aby]\$\d{2}\$/.test(existingAdmin.password)) {
-          existingAdmin.password = await bcrypt.hash(existingAdmin.password, 10);
-          await this.adminRepo.save(existingAdmin);
-          this.logger.log('Migrated admin password to bcrypt hash in users collection.');
-        }
-        this.logger.log('Admin account verified in MongoDB database.');
-      }
-    } catch (err: any) {
-      this.logger.warn(
-        `Could not complete admin account auto-seed: ${err.message}`,
-      );
-    }
-  }
 
   /**
    * Authenticate admin credentials, generate JWT and set secure HTTP-only cookie.
